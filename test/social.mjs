@@ -102,9 +102,9 @@ try {
   await dave.waitForSelector('#toast:text("пригласите 3")');
   const frank = await user('frank', { url: link });
   await frank.waitForSelector('#peer-name:text("dave")');
-  await dave.waitForSelector('.pick:not(.locked) img[src$="matreshka.svg"]');
-  await dave.click('.pick:has(img[src$="matreshka.svg"])');
-  await dave.waitForSelector('.pick.on img[src$="matreshka.svg"]');
+  await dave.waitForSelector('.pick:not(.locked) img[src$="matreshka.webp"]');
+  await dave.click('.pick:has(img[src$="matreshka.webp"])');
+  await dave.waitForSelector('.pick.on img[src$="matreshka.webp"]');
   await closeSettings(dave);
   // 5. Администратор
   const boss = await user('boss');

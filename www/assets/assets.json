@@ -20,9 +20,27 @@
       "cat": "animals"
     },
     {
+      "id": "a_boss",
+      "name": "Босс",
+      "file": "avatars/boss.webp",
+      "cat": "people"
+    },
+    {
+      "id": "a_soldier",
+      "name": "Солдат",
+      "file": "avatars/soldier.webp",
+      "cat": "people"
+    },
+    {
+      "id": "a_hood",
+      "name": "Капюшон",
+      "file": "avatars/hood.webp",
+      "cat": "people"
+    },
+    {
       "id": "a_matreshka",
       "name": "Матрёшка",
-      "file": "avatars/matreshka.svg",
+      "file": "avatars/matreshka.webp",
       "cat": "special",
       "need": 3
     }

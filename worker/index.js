@@ -7,7 +7,7 @@
 // открытыми. При пробуждении состояние загружается из хранилища.
 
 import { DurableObject } from 'cloudflare:workers';
-import { createHub } from '../server/core.js';
+import { createHub, DEFAULT_ICE } from '../server/core.js';
 
 const PRUNE_EVERY = 6 * 3600e3;
 const qkey = (p) => `q:${p.to}:${p.from}:${p.id}`;
@@ -19,30 +19,40 @@ export class Hub extends DurableObject {
     // Пинг клиента раз в 30 с отвечается без пробуждения объекта.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
     ctx.blockConcurrencyWhile(async () => {
-      const db = { users: {}, queue: {}, meta: (await ctx.storage.get('meta')) || {} };
+      const db = { users: {}, queue: {}, groups: {}, meta: (await ctx.storage.get('meta')) || {} };
       for (const [k, u] of await ctx.storage.list({ prefix: 'u:' })) db.users[k.slice(2)] = u;
+      for (const [k, g] of await ctx.storage.list({ prefix: 'g:' })) db.groups[k.slice(2)] = g;
       for (const p of (await ctx.storage.list({ prefix: 'q:' })).values()) (db.queue[p.to] ||= []).push(p);
       for (const q of Object.values(db.queue)) q.sort((a, b) => a.rts - b.rts);
       this.db = db;
 
       // Изменённых пользователей пишем один раз за «такт» (меньше операций записи).
+      // Ключи: u:<логин> — пользователь, g:<id> — группа/канал.
       const dirty = new Set();
-      const flushUsers = () => {
-        const batch = {};
-        for (const n of dirty) if (db.users[n]) batch['u:' + n] = db.users[n];
+      const flush = () => {
+        const batch = {}, gone = [];
+        for (const k of dirty) {
+          const v = k.startsWith('u:') ? db.users[k.slice(2)] : db.groups[k.slice(2)];
+          if (v) batch[k] = v; else gone.push(k);
+        }
         dirty.clear();
         const keys = Object.keys(batch);
         for (let i = 0; i < keys.length; i += 128)
           ctx.storage.put(Object.fromEntries(keys.slice(i, i + 128).map((k) => [k, batch[k]])));
+        for (let i = 0; i < gone.length; i += 128) ctx.storage.delete(gone.slice(i, i + 128));
       };
+      const mark = (k) => { if (!dirty.size) queueMicrotask(flush); dirty.add(k); };
       const store = {
-        user: (n) => { if (!dirty.size) queueMicrotask(flushUsers); dirty.add(n); },
+        user: (n) => mark('u:' + n),
+        group: (id) => mark('g:' + id),
         queueAdd: (p) => ctx.storage.put(qkey(p), p),
         queueDel: (ps) => { const k = ps.map(qkey); for (let i = 0; i < k.length; i += 128) ctx.storage.delete(k.slice(i, i + 128)); },
         meta: () => ctx.storage.put('meta', db.meta),
       };
       const admins = new Set(String(env.ADMINS ?? 'haski').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean));
-      this.hub = createHub({ db, store, admins, transport: { all: () => this.all() } });
+      let iceServers = DEFAULT_ICE;
+      try { if (env.ICE_SERVERS) iceServers = JSON.parse(env.ICE_SERVERS); } catch { /* неверный JSON — оставляем STUN */ }
+      this.hub = createHub({ db, store, admins, iceServers, transport: { all: () => this.all() } });
       if (!(await ctx.storage.getAlarm())) await ctx.storage.setAlarm(Date.now() + PRUNE_EVERY);
     });
   }

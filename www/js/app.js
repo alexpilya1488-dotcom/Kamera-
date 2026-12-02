@@ -1,6 +1,7 @@
 import * as C from './crypto.js';
 import { kv, contacts, messages, wipeAll } from './store.js';
 import { Net } from './net.js';
+import { initCalls, startCall, onSignal } from './calls.js';
 
 const $ = (id) => document.getElementById(id);
 const isNative = !!window.Capacitor?.isNativePlatform?.();
@@ -16,7 +17,12 @@ const state = {
   settings: { theme: 'sunset', bg: 'sunset' },
   presence: new Map(),
   myFp: '',
+  iceServers: [],
+  tab: 'chats',
 };
+const isGroup = (c) => !!c?.kind;
+const gkey = (id) => 'g:' + id;
+const titleOf = (c) => (isGroup(c) ? c.title : c.name);
 
 // ---------------- утилиты интерфейса ----------------
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -126,6 +132,8 @@ async function boot() {
   const identity = await kv.get('identity');
   const inv = parseInvite(location.hash);
   if (inv && !identity) { await kv.set('pendingInvite', inv); history.replaceState(null, '', location.pathname); }
+  const join = parseJoin(location.hash);
+  if (join && !identity) { await kv.set('pendingJoin', join); history.replaceState(null, '', location.pathname); }
   if (!identity) return showSetup();
 
   state.identity = identity;
@@ -341,7 +349,7 @@ async function renderPinSettings() {
   $('pin-set-btn').textContent = has ? 'Сменить пин-код' : 'Поставить пин-код';
   $('pin-off-btn').hidden = !has;
 }
-$('pin-set-btn').addEventListener('click', () => { $('dlg-settings').close(); showLock('set1'); });
+$('pin-set-btn').addEventListener('click', () => showLock('set1'));
 $('pin-off-btn').addEventListener('click', async () => { await kv.del('pin'); toast('Пин-код выключен'); renderPinSettings(); });
 
 async function logout() {
@@ -372,11 +380,16 @@ function connect(server) {
   });
   net.on('ready', (m) => {
     setConn('on');
+    state.iceServers = Array.isArray(m.iceServers) ? m.iceServers : [];
     updateMe(m.me);
     flushOutbox();
-    if (state.active) watchPresence(state.active);
-    handlePendingInvite();
+    if (state.active && !state.active.startsWith('g:')) watchPresence(state.active);
+    syncGroups().finally(handlePendingInvite);
   });
+  net.on('g.update', (m) => upsertGroup(m.group));
+  net.on('g.gone', (m) => groupGone(m.id, m.kicked));
+  net.on('g.post', (m) => onPost(m.g, m.post));
+  net.on('call', (m) => onSignal(m));
   net.on('me', (m) => updateMe(m.me));
   net.on('kicked', (m) => { net.close(); setConn('off'); showBanned(m.msg); });
   net.on('presence', (p) => { state.presence.set(p.name, p); if (p.name === state.active) renderPeerStatus(state.contacts.get(p.name)); });
@@ -395,7 +408,7 @@ function updateMe(me) {
   Object.assign(state.me, me);
   kv.set('me', state.me);
   if (avatarChanged) renderMe();
-  if ($('dlg-settings').open && 'referrals' in me) openSettings();
+  if (state.tab === 'settings' && 'referrals' in me) renderSettings();
   $('admin-row').hidden = !state.me.admin;
 }
 
@@ -440,6 +453,13 @@ function myInviteLink() {
 }
 
 async function handlePendingInvite() {
+  const join = parseJoin(location.hash) || (await kv.get('pendingJoin'));
+  if (join) {
+    history.replaceState(null, '', location.pathname + location.search);
+    await kv.del('pendingJoin');
+    openByJoinLink(join).catch((e) => toast(e.message));
+    return;
+  }
   const inv = parseInvite(location.hash) || (await kv.get('pendingInvite'));
   if (!inv) return;
   history.replaceState(null, '', location.pathname + location.search);
@@ -468,12 +488,13 @@ function presenceText(p) {
 
 // Получаем ключи собеседника. Первый раз доверяем (TOFU) и запоминаем.
 // Если сервер потом отдаст ДРУГИЕ ключи — показываем предупреждение.
-async function ensureContact(name, { fresh = false } = {}) {
+// hidden — контакт нужен только ради ключей (участник группы), в списке чатов не показываем.
+async function ensureContact(name, { fresh = false, hidden = false } = {}) {
   let c = state.contacts.get(name);
   if (c && !fresh) return c;
   const u = await fetchUser(name);
   if (!c) {
-    c = { name, ecdh: u.ecdh, sign: u.sign, avatar: u.avatar, verified: false, lastTs: Date.now(), last: '', unread: 0 };
+    c = { name, ecdh: u.ecdh, sign: u.sign, avatar: u.avatar, verified: false, lastTs: Date.now(), last: '', unread: 0, hidden };
   } else {
     c.avatar = u.avatar;
     if (c.ecdh !== u.ecdh || c.sign !== u.sign) {
@@ -490,18 +511,23 @@ function renderMe() {
   $('me-name').textContent = state.me.name;
 }
 
+function chatAvatar(el, c) {
+  renderAvatar(el, titleOf(c), isGroup(c) ? '' : c.avatar);
+  if (isGroup(c)) el.append(h('span', { class: 'av-badge' }, icon(c.kind === 'channel' ? 'megaphone' : 'users')));
+}
+
 function renderList() {
   const list = $('chat-list');
-  const items = [...state.contacts.values()].sort((a, b) => b.lastTs - a.lastTs);
+  const items = [...state.contacts.values()].filter((c) => !c.hidden && !(isGroup(c) && !c.member && !c.last && c.name !== state.active)).sort((a, b) => b.lastTs - a.lastTs);
   $('chat-empty').hidden = items.length > 0;
   list.replaceChildren(...items.map((c) => {
     const av = h('span', { class: 'avatar' });
-    renderAvatar(av, c.name, c.avatar);
+    chatAvatar(av, c);
     return h('button', { class: 'chat-item' + (c.name === state.active ? ' active' : ''), onclick: () => openChat(c.name) },
       av,
       h('span', { class: 'ci-body' },
         h('span', { class: 'ci-top' },
-          h('span', { class: 'ci-name' }, c.name, c.verified ? h('span', { class: 'badge-ok', title: 'Ключи проверены' }, icon('shield-check')) : null),
+          h('span', { class: 'ci-name' }, titleOf(c), c.verified ? h('span', { class: 'badge-ok', title: 'Ключи проверены' }, icon('shield-check')) : null),
           h('span', { class: 'ci-time' }, c.last ? shortTime(c.lastTs) : '')),
         h('span', { class: 'ci-bottom' },
           h('span', { class: 'ci-last' }, c.last || 'Нет сообщений'),
@@ -509,6 +535,8 @@ function renderList() {
   }));
   const total = items.reduce((s, c) => s + (c.unread || 0), 0);
   document.title = total ? `(${total}) Матрёшка` : 'Матрёшка';
+  $('tab-unread').hidden = !total;
+  $('tab-unread').textContent = total > 99 ? '99+' : String(total);
 }
 
 function showMain() {
@@ -523,15 +551,16 @@ async function openChat(name) {
   state.active = name;
   const c = state.contacts.get(name);
   c.unread = 0;
+  if (c.hidden) c.hidden = false;
   contacts.put(c);
+  setTab('chats');
   document.body.classList.add('in-chat');
   $('chat-placeholder').hidden = true;
   $('chat-view').hidden = false;
-  renderAvatar($('peer-avatar'), c.name, c.avatar);
-  $('peer-name').textContent = c.name;
-  renderPeerStatus(c);
+  renderHeader(c);
   renderList();
-  watchPresence(name);
+  if (!isGroup(c)) watchPresence(name);
+  else if (c.kind === 'channel' && c.open) loadPosts(c);
 
   const box = $('messages');
   box.replaceChildren();
@@ -545,13 +574,46 @@ async function openChat(name) {
   if (matchMedia('(min-width: 760px)').matches) $('input').focus();
 
   // Обновим ключи/аватарку собеседника в фоне
-  if (state.net?.isOpen) ensureContact(name, { fresh: true }).then((cc) => {
+  if (state.net?.isOpen && !isGroup(c)) ensureContact(name, { fresh: true }).then((cc) => {
     if (state.active === name) { renderAvatar($('peer-avatar'), cc.name, cc.avatar); renderPeerStatus(cc); }
     renderList();
   }).catch(() => {});
 }
 
+function renderHeader(c) {
+  chatAvatar($('peer-avatar'), c);
+  $('peer-name').textContent = titleOf(c);
+  const g = isGroup(c);
+  $('call-audio-btn').hidden = $('call-video-btn').hidden = $('verify-btn').hidden = g;
+  $('info-btn').hidden = !g;
+  if (g) {
+    $('key-warning').hidden = true;
+    const n = c.count || 0;
+    const what = c.kind === 'channel' ? `${c.open ? 'открытый' : 'закрытый'} канал · ${plural(n, 'подписчик', 'подписчика', 'подписчиков')}`
+      : `${c.open ? 'открытая' : 'закрытая'} группа · ${plural(n, 'участник', 'участника', 'участников')}`;
+    $('peer-status').replaceChildren(icon(c.kind === 'channel' && c.open ? 'globe' : 'lock'), ' ' + what);
+    $('peer-status').classList.remove('online');
+    const canWrite = c.member && (c.kind === 'group' || c.role === 'owner' || c.role === 'admin');
+    $('composer').hidden = !canWrite;
+    $('join-bar').hidden = !!c.member || !!c.left && !c.open;
+    $('join-btn').textContent = c.kind === 'channel' ? 'Подписаться' : 'Вступить';
+    $('readonly-bar').hidden = canWrite || !c.member;
+    if (c.left && !c.member) { $('readonly-bar').hidden = false; $('readonly-bar').textContent = c.kicked ? 'Вас удалили из группы' : 'Вы вышли из группы'; }
+    else $('readonly-bar').textContent = 'Писать в канал могут только админы';
+  } else {
+    $('composer').hidden = false;
+    $('join-bar').hidden = $('readonly-bar').hidden = true;
+    renderPeerStatus(c);
+  }
+}
+
+function plural(n, one, few, many) {
+  const m10 = n % 10, m100 = n % 100;
+  return `${n} ${m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many}`;
+}
+
 function renderPeerStatus(c) {
+  if (!c || isGroup(c)) return;
   const pt = presenceText(state.presence.get(c.name));
   const st = $('peer-status');
   st.replaceChildren(...(pt ? [pt] : [icon(c.verified ? 'shield-check' : 'lock'), c.verified ? ' Ключи проверены' : ' Ключи не проверены']));
@@ -568,8 +630,11 @@ function renderPeerStatus(c) {
 }
 
 function bubble(m) {
+  const conv = state.contacts.get(m.peer);
+  const showFrom = m.dir === 'in' && m.from && conv?.kind === 'group';
   const status = m.dir === 'out' ? h('span', { class: 'st', 'data-s': m.status, title: { sending: 'Отправляется', sent: 'Отправлено', delivered: 'Доставлено', failed: 'Не отправлено' }[m.status] || '' }, { sending: icon('clock'), sent: icon('check'), delivered: icon('check-check'), failed: icon('circle-alert') }[m.status] || '') : null;
   return h('div', { class: `msg ${m.dir}` + (m.bad ? ' bad' : ''), id: 'm-' + m.id },
+    showFrom ? h('button', { type: 'button', class: 'from', style: `color: hsl(${hashHue(m.from)} 75% 68%)`, onclick: () => openDM(m.from) }, m.from) : null,
     h('div', { class: 'text' }, m.bad ? icon('triangle-alert', 'warn') : null, m.bad ? ' ' + m.text.replace(/^⚠\s*/, '') : m.text),
     h('div', { class: 'meta' }, timeFmt.format(m.ts), status));
 }
@@ -586,7 +651,8 @@ function appendBubble(m) {
   if (nearBottom || m.dir === 'out') box.scrollTop = box.scrollHeight;
 }
 
-async function touchContact(c, text, ts, incoming) {
+async function touchContact(c, text, ts, incoming, from) {
+  if (from && c.kind === 'group') text = `${from}: ${text}`;
   c.last = text.length > 80 ? text.slice(0, 80) + '…' : text;
   c.lastTs = ts;
   if (incoming && (state.active !== c.name || document.hidden)) c.unread = (c.unread || 0) + 1;
@@ -599,7 +665,8 @@ async function sendText(text) {
   const c = state.contacts.get(state.active);
   if (!c) return;
   if (c.pending) { toast('Сначала проверьте новые ключи собеседника'); return; }
-  const m = { id: C.randomId(), peer: c.name, dir: 'out', text, ts: Date.now(), status: 'sending' };
+  if (isGroup(c) && !c.member) { toast('Вы не состоите в группе'); return; }
+  const m = { id: C.randomId(), peer: c.name, dir: 'out', from: state.me.name, text, ts: Date.now(), status: 'sending' };
   await messages.put(m);
   const outbox = (await kv.get('outbox')) || [];
   outbox.push(m.id);
@@ -614,9 +681,12 @@ async function transmit(m) {
   if (!state.net?.isOpen) return;
   const c = state.contacts.get(m.peer);
   try {
-    const key = await C.chatKey(state.identity, state.me.name, c.name, c.ecdh);
-    const box = await C.encryptMessage(key, { from: state.me.name, to: c.name, id: m.id }, { type: 'text', text: m.text, ts: m.ts });
-    await state.net.request({ t: 'send', id: m.id, to: c.name, ...box });
+    if (isGroup(c)) await transmitGroup(c, m);
+    else {
+      const key = await C.chatKey(state.identity, state.me.name, c.name, c.ecdh);
+      const box = await C.encryptMessage(key, { from: state.me.name, to: c.name, id: m.id }, { type: 'text', text: m.text, ts: m.ts });
+      await state.net.request({ t: 'send', id: m.id, to: c.name, ...box });
+    }
     const cur = await messages.get(m.id);
     if (cur.status === 'sending') { cur.status = 'sent'; await messages.put(cur); updateBubble(cur); }
     const outbox = ((await kv.get('outbox')) || []).filter((x) => x !== m.id);
@@ -641,8 +711,10 @@ async function flushOutbox() {
 async function onIncoming(p) {
   try {
     if (await messages.get(p.id)) return state.net.push({ t: 'ack', ids: [p.id] });
+    if (p.g) return onGroupIncoming(p);
     let c;
     try { c = await ensureContact(p.from); } catch { return; }
+    if (c.hidden) c.hidden = false;
     let text, ts = p.rts, bad = false;
     try {
       const key = await C.chatKey(state.identity, state.me.name, c.name, c.ecdh);
@@ -720,6 +792,8 @@ $('add-btn').addEventListener('click', () => {
   $('dlg-add').showModal();
 });
 async function startChatWith(text) {
+  const join = parseJoin(text);
+  if (join) { await openByJoinLink(join); $('dlg-add').close(); return; }
   const inv = parseInvite(text);
   const c = inv ? await contactByInvite(inv.token, inv.fp, false) : null;
   const name = c ? c.name : text.trim().toLowerCase().replace(/^@/, '');
@@ -740,25 +814,40 @@ $('add-name').addEventListener('input', () => {
   clearTimeout(suggestTimer);
   const q = $('add-name').value.trim().toLowerCase().replace(/^@/, '');
   $('add-error').textContent = '';
-  if (q.length < 2 || parseInvite(q)) { $('add-suggest').replaceChildren(); return; }
+  if (q.length < 2 || parseInvite(q) || parseJoin(q)) { $('add-suggest').replaceChildren(); return; }
   suggestTimer = setTimeout(async () => {
     const seq = ++suggestSeq;
     try {
-      const { users } = await state.net.request({ t: 'search', q });
+      const [{ users }, { groups }] = await Promise.all([
+        state.net.request({ t: 'search', q: q.replace(/[^a-z0-9_]/g, '') }).catch(() => ({ users: [] })),
+        state.net.request({ t: 'g.search', q }).catch(() => ({ groups: [] })),
+      ]);
       if (seq !== suggestSeq) return;
       $('add-suggest').replaceChildren(...users.map((u) => {
         const av = h('span', { class: 'avatar sm' });
         renderAvatar(av, u.name, u.avatar);
         return h('button', { type: 'button', class: 'suggest-item', onclick: () => startChatWith(u.name).catch((ex) => { $('add-error').textContent = ex.message; }) }, av, h('span', {}, u.name));
+      }), ...groups.map((g) => {
+        const av = h('span', { class: 'avatar sm' });
+        chatAvatar(av, { ...g, name: gkey(g.id) });
+        return h('button', { type: 'button', class: 'suggest-item group', onclick: async () => { const c = await upsertGroup(g); $('dlg-add').close(); openChat(c.name); } },
+          av, h('span', {}, g.title), h('small', { class: 'muted' }, g.kind === 'channel' ? plural(g.count, 'подписчик', 'подписчика', 'подписчиков') : plural(g.count, 'участник', 'участника', 'участников')));
       }));
     } catch { /* нет связи */ }
   }, 250);
 });
 
 // мой QR-код и ссылка
-$('myqr-btn').addEventListener('click', async () => {
+const MYQR_NOTE = 'Покажите код собеседнику или отправьте ссылку. По ним вас найдут, даже если вы скрыты из поиска. Если отсканировать код при встрече, ключи шифрования будут сразу проверены.';
+let qrLink = '';
+$('myqr-btn').addEventListener('click', () => {
   if (!state.me.invite) { toast('Нет соединения с сервером'); return; }
-  const link = myInviteLink();
+  showQR(myInviteLink(), 'Мой QR-код', MYQR_NOTE);
+});
+async function showQR(link, title, note) {
+  qrLink = link;
+  $('myqr-title').textContent = title;
+  $('myqr-note').textContent = note;
   const { default: qrcode } = await import('../vendor/qrcode.mjs');
   const qr = qrcode(0, 'M');
   qr.addData(link);
@@ -767,13 +856,14 @@ $('myqr-btn').addEventListener('click', async () => {
   $('mylink').textContent = link;
   $('share-link-btn').hidden = !navigator.share;
   $('dlg-myqr').showModal();
-});
+}
 $('copy-link-btn').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(myInviteLink()); toast('Ссылка скопирована'); }
+  try { await navigator.clipboard.writeText(qrLink); toast('Ссылка скопирована'); }
   catch { toast('Не удалось скопировать — выделите ссылку вручную'); }
 });
 $('share-link-btn').addEventListener('click', () => {
-  navigator.share({ title: 'Матрёшка', text: `Напиши мне в Матрёшке: ${state.me.name}`, url: myInviteLink() }).catch(() => {});
+  const mine = qrLink === myInviteLink();
+  navigator.share({ title: 'Матрёшка', text: mine ? `Напиши мне в Матрёшке: ${state.me.name}` : 'Присоединяйся в Матрёшке', url: qrLink }).catch(() => {});
 });
 
 // сканер QR (камера + jsQR)
@@ -799,6 +889,12 @@ $('scan-btn').addEventListener('click', async () => {
         cv.width = w; cv.height = hh;
         ctx.drawImage(v, 0, 0, w, hh);
         const code = window.jsQR(ctx.getImageData(0, 0, w, hh).data, w, hh, { inversionAttempts: 'dontInvert' });
+        const join = code && parseJoin(code.data);
+        if (join) {
+          stopScan(); $('dlg-scan').close(); $('dlg-add').close();
+          openByJoinLink(join).catch((e) => toast(e.message));
+          return;
+        }
         const inv = code && parseInvite(code.data);
         if (inv) {
           stopScan(); $('dlg-scan').close();
@@ -846,9 +942,23 @@ $('dlg-verify').addEventListener('close', async () => {
   renderList();
 });
 
+// ---------------- вкладки ----------------
+function setTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll('.tabbtn').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  $('pane-chats').hidden = tab !== 'chats';
+  $('pane-calls').hidden = tab !== 'calls';
+  $('pane-settings').hidden = tab !== 'settings';
+  if (tab === 'settings') renderSettings();
+  if (tab === 'calls') renderCalls();
+}
+document.querySelectorAll('.tabbtn').forEach((b) => b.addEventListener('click', () => {
+  setTab(b.dataset.tab);
+  if (b.dataset.tab !== 'chats') document.body.classList.remove('in-chat');
+}));
+
 // настройки
-$('me-btn').addEventListener('click', openSettings);
-function openSettings() {
+function renderSettings() {
   const ag = $('avatar-grid');
   const own = h('span', { class: 'avatar' });
   renderAvatar(own, state.me.name, '');
@@ -862,7 +972,7 @@ function openSettings() {
         if (locked) { toast(`«${o.name}» откроется, когда вы пригласите ${o.need} друзей (сейчас ${refs}). Отправьте им свою ссылку: «+» → «Мой QR и ссылка».`); return; }
         try {
           await state.net.request({ t: 'profile', avatar: o.id });
-          state.me.avatar = o.id; await kv.set('me', state.me); renderMe(); openSettings();
+          state.me.avatar = o.id; await kv.set('me', state.me); renderMe(); renderSettings();
         } catch (e) { toast(e.message); }
       },
     }, o.el, locked ? h('span', { class: 'pick-lock' }, icon('lock'), ` ${refs}/${o.need}`) : null);
@@ -882,12 +992,12 @@ function openSettings() {
     const sw = h('span', { class: 'swatch' });
     if (b.file) { sw.style.backgroundImage = `url("assets/${b.file}")`; sw.style.backgroundSize = b.tile ? 'auto' : 'cover'; }
     return h('button', { type: 'button', class: 'pick' + (b.id === state.settings.bg ? ' on' : ''), title: b.name,
-      onclick: () => { state.settings.bg = b.id; saveSettings(); openSettings(); } }, sw, h('small', {}, b.name));
+      onclick: () => { state.settings.bg = b.id; saveSettings(); renderSettings(); } }, sw, h('small', {}, b.name));
   }));
 
   $('theme-row').replaceChildren(...state.assets.themes.map((t) => h('button', {
     type: 'button', class: 'btn' + (t.id === state.settings.theme ? ' primary' : ''),
-    onclick: () => { state.settings.theme = t.id; saveSettings(); openSettings(); },
+    onclick: () => { state.settings.theme = t.id; saveSettings(); renderSettings(); },
   }, t.name)));
 
   $('server-url').textContent = state.server || '';
@@ -895,8 +1005,8 @@ function openSettings() {
   $('priv-discoverable').checked = state.me.discoverable !== false;
   $('priv-lastseen').checked = state.me.showLastSeen !== false;
   $('admin-row').hidden = !state.me.admin;
-  if (!$('dlg-settings').open) $('dlg-settings').showModal();
 }
+$('profile-qr-btn').addEventListener('click', () => $('myqr-btn').click());
 
 $('wipe-btn').addEventListener('click', async () => {
   if (!confirm('Выйти с этого устройства? История переписки здесь будет удалена. Войти снова можно по логину и паролю.')) return;
@@ -966,6 +1076,313 @@ async function loadAdmin() {
     }), r.total > r.users.length ? h('p', { class: 'muted small' }, `Показаны ${r.users.length} из ${r.total}. Уточните поиск.`) : null);
   } catch (e) { toast(e.message); }
 }
-$('admin-btn').addEventListener('click', () => { $('dlg-settings').close(); $('dlg-admin').showModal(); loadAdmin(); });
+$('admin-btn').addEventListener('click', () => { $('dlg-admin').showModal(); loadAdmin(); });
 let adminTimer;
 $('admin-q').addEventListener('input', () => { clearTimeout(adminTimer); adminTimer = setTimeout(loadAdmin, 250); });
+
+// ---------------- группы и каналы ----------------
+function parseJoin(text) {
+  const m = String(text).match(/[#&?]join=([A-Za-z0-9_-]{8,40})/);
+  return m && { token: m[1] };
+}
+function groupLink(c) {
+  const base = /^https?:/.test(state.server) ? new URL(state.server).origin + '/' : location.origin + '/';
+  return `${base}#join=${c.invite}`;
+}
+
+// сохранить/обновить группу из ответа сервера
+async function upsertGroup(g) {
+  if (!g?.id) return null;
+  const name = gkey(g.id);
+  const prev = state.contacts.get(name);
+  const c = { lastTs: g.created || Date.now(), last: '', unread: 0, ...(prev || {}), ...g, name };
+  if (!g.members) delete c.members;
+  if (!g.invite) delete c.invite;
+  if (g.member) { delete c.left; delete c.kicked; }
+  state.contacts.set(name, c);
+  await contacts.put(c);
+  renderList();
+  if (state.active === name) renderHeader(c);
+  if ($('dlg-ginfo').open && ginfoFor === name) renderGroupInfo();
+  return c;
+}
+
+async function groupGone(id, kicked) {
+  const c = state.contacts.get(gkey(id));
+  if (!c) return;
+  c.member = false; c.left = true; c.kicked = !!kicked; c.role = '';
+  await contacts.put(c);
+  toast(kicked ? `Вас удалили из «${c.title}»` : `«${c.title}» больше нет`);
+  renderList();
+  if (state.active === c.name) renderHeader(c);
+  if ($('dlg-ginfo').open && ginfoFor === c.name) $('dlg-ginfo').close();
+}
+
+async function syncGroups() {
+  try {
+    const { groups } = await state.net.request({ t: 'g.mine' });
+    const ids = new Set(groups.map((g) => g.id));
+    for (const g of groups) await upsertGroup(g);
+    for (const c of state.contacts.values()) {
+      if (isGroup(c) && c.member && !ids.has(c.id)) { c.member = false; c.left = true; c.role = ''; await contacts.put(c); }
+    }
+    for (const c of state.contacts.values()) if (isGroup(c) && c.member && c.kind === 'channel' && c.open) loadPosts(c);
+    renderList();
+  } catch { /* старый сервер или нет связи */ }
+}
+
+async function openByJoinLink({ token }) {
+  const { group } = await state.net.request({ t: 'g.get', invite: token });
+  const c = await upsertGroup(group);
+  c.joinToken = token;
+  openChat(c.name);
+}
+
+$('join-btn').addEventListener('click', async () => {
+  const c = state.contacts.get(state.active);
+  if (!c) return;
+  try {
+    const { group } = await state.net.request({ t: 'g.join', id: c.id, invite: c.joinToken });
+    await upsertGroup(group);
+    toast(c.kind === 'channel' ? 'Вы подписались' : 'Вы вступили в группу');
+  } catch (e) { toast(e.message); }
+});
+
+// Шифрованная рассылка: сообщение шифруется отдельно ключом пары с каждым участником.
+async function transmitGroup(c, m) {
+  if (c.kind === 'channel' && c.open) {
+    await state.net.request({ t: 'g.post', id: c.id, mid: m.id, text: m.text });
+    return;
+  }
+  const { users } = await state.net.request({ t: 'g.keys', id: c.id });
+  const box = {};
+  for (const u of users) {
+    if (u.name === state.me.name) continue;
+    let k = state.contacts.get(u.name);
+    if (!k) {
+      k = { name: u.name, ecdh: u.ecdh, sign: u.sign, avatar: u.avatar, verified: false, lastTs: Date.now(), last: '', unread: 0, hidden: true };
+      state.contacts.set(u.name, k); await contacts.put(k);
+    } else if (k.ecdh !== u.ecdh || k.sign !== u.sign) {
+      if (!k.pending) { k.pending = { ecdh: u.ecdh, sign: u.sign }; await contacts.put(k); }
+    }
+    const key = await C.chatKey(state.identity, state.me.name, u.name, k.ecdh);
+    box[u.name] = await C.encryptMessage(key, { from: state.me.name, to: u.name, id: m.id }, { type: 'text', text: m.text, ts: m.ts, g: c.id });
+  }
+  await state.net.request({ t: 'g.send', id: c.id, mid: m.id, box });
+}
+
+async function onGroupIncoming(p) {
+  let g = state.contacts.get(gkey(p.g));
+  if (!g) {
+    try { const { group } = await state.net.request({ t: 'g.get', id: p.g }); g = await upsertGroup(group); }
+    catch { return state.net.push({ t: 'ack', ids: [p.id] }); }
+  }
+  let text, ts = p.rts, bad = false;
+  try {
+    const k = await ensureContact(p.from, { hidden: true });
+    const key = await C.chatKey(state.identity, state.me.name, k.name, k.ecdh);
+    const body = await C.decryptMessage(key, p);
+    if (body.g !== p.g) throw new Error('чужая группа');
+    text = String(body.text ?? '');
+    if (Number.isFinite(body.ts) && Math.abs(body.ts - p.rts) < 864e5) ts = body.ts;
+  } catch {
+    text = 'Не удалось расшифровать сообщение'; bad = true;
+  }
+  const m = { id: p.id, peer: g.name, dir: 'in', from: p.from, text, ts, bad };
+  await messages.put(m);
+  state.net.push({ t: 'ack', ids: [p.id] });
+  if (state.active === g.name) appendBubble(m);
+  await touchContact(g, text, ts, true, p.from);
+  notify(g.title, `${p.from}: ${text}`);
+}
+
+// открытый канал: посты лежат на сервере
+async function onPost(gid, post) {
+  const c = state.contacts.get(gkey(gid));
+  if (!c || !post?.id || (await messages.get(post.id))) return;
+  const m = { id: post.id, peer: c.name, dir: post.from === state.me.name ? 'out' : 'in', from: post.from, text: String(post.text), ts: post.ts, status: 'sent' };
+  await messages.put(m);
+  if (state.active === c.name) appendBubble(m);
+  await touchContact(c, m.text, m.ts, m.dir === 'in');
+  if (m.dir === 'in') notify(c.title, m.text);
+}
+async function loadPosts(c) {
+  try {
+    const after = c.member ? (c.postsTs || 0) : 0;
+    const { posts } = await state.net.request({ t: 'g.history', id: c.id, after });
+    let changed = false;
+    for (const post of posts) {
+      if (await messages.get(post.id)) continue;
+      await messages.put({ id: post.id, peer: c.name, dir: post.from === state.me.name ? 'out' : 'in', from: post.from, text: String(post.text), ts: post.ts, status: 'sent' });
+      c.postsTs = Math.max(c.postsTs || 0, post.ts);
+      if (c.member) { c.last = post.text.slice(0, 80); c.lastTs = post.ts; if (state.active !== c.name) c.unread = (c.unread || 0) + 1; }
+      changed = true;
+    }
+    if (!changed) return;
+    await contacts.put(c);
+    renderList();
+    if (state.active === c.name) openChat(c.name);
+  } catch { /* нет связи */ }
+}
+
+function openDM(name) {
+  if (name === state.me.name) return;
+  ensureContact(name).then((c) => { c.hidden = false; contacts.put(c); $('dlg-ginfo').close(); openChat(name); }).catch((e) => toast(e.message));
+}
+
+// создание
+let gnewKind = 'group';
+function openGroupNew(kind) {
+  gnewKind = kind;
+  const ch = kind === 'channel';
+  $('gnew-title').textContent = ch ? 'Новый канал' : 'Новая группа';
+  $('gnew-name').placeholder = ch ? 'например, Новости района' : 'например, Друзья';
+  $('gnew-closed-hint').textContent = ch
+    ? 'Подписаться можно только по ссылке-приглашению. Посты защищены сквозным шифрованием.'
+    : 'Вступить можно только по ссылке-приглашению или если вас добавят. Сообщения защищены сквозным шифрованием.';
+  $('gnew-open-hint').textContent = ch
+    ? 'Канал можно найти в поиске, подписаться может любой. Посты публичные: хранятся на сервере, их видят все, в том числе новые подписчики.'
+    : 'Группу можно найти в поиске по названию, вступить может любой. Сообщения всё равно шифруются для каждого участника.';
+  $('gnew-name').value = ''; $('gnew-about').value = ''; $('gnew-error').textContent = '';
+  document.querySelector('input[name="gnew-open"][value="closed"]').checked = true;
+  $('dlg-add').close();
+  $('dlg-gnew').showModal();
+}
+$('new-group-btn').addEventListener('click', () => openGroupNew('group'));
+$('new-channel-btn').addEventListener('click', () => openGroupNew('channel'));
+$('gnew-form').addEventListener('submit', async (e) => {
+  if (e.submitter?.value !== 'ok') return;
+  e.preventDefault();
+  try {
+    const open = document.querySelector('input[name="gnew-open"]:checked').value === 'open';
+    const { group } = await state.net.request({ t: 'g.create', kind: gnewKind, title: $('gnew-name').value, about: $('gnew-about').value, open });
+    const c = await upsertGroup(group);
+    $('dlg-gnew').close();
+    openChat(c.name);
+  } catch (ex) { $('gnew-error').textContent = ex.message; }
+});
+
+// информация о группе
+let ginfoFor = '';
+$('info-btn').addEventListener('click', async () => {
+  const c = state.contacts.get(state.active);
+  if (!c) return;
+  ginfoFor = c.name;
+  renderGroupInfo();
+  $('dlg-ginfo').showModal();
+  try { const { group } = await state.net.request({ t: 'g.get', id: c.id, invite: c.joinToken }); await upsertGroup(group); } catch { /* офлайн */ }
+});
+function renderGroupInfo() {
+  const c = state.contacts.get(ginfoFor);
+  if (!c) return;
+  const admin = c.role === 'owner' || c.role === 'admin';
+  const ch = c.kind === 'channel';
+  chatAvatar($('ginfo-avatar'), c);
+  $('ginfo-title').textContent = c.title;
+  $('ginfo-kind').textContent = `${ch ? (c.open ? 'Открытый канал' : 'Закрытый канал') : (c.open ? 'Открытая группа' : 'Закрытая группа')} · ${ch ? plural(c.count || 0, 'подписчик', 'подписчика', 'подписчиков') : plural(c.count || 0, 'участник', 'участника', 'участников')}`
+    + (ch && c.open ? ' · посты публичные' : ' · сквозное шифрование');
+  $('ginfo-about').textContent = c.about || '';
+  $('ginfo-about').hidden = !c.about;
+  $('ginfo-invite').hidden = !c.invite;
+  if (c.invite) $('ginfo-link').textContent = groupLink(c);
+  $('ginfo-reset').hidden = !admin;
+  $('ginfo-add-row').hidden = !(c.member && (admin || (!ch && c.open)));
+  $('ginfo-rename').hidden = !admin;
+  $('ginfo-delete').hidden = c.role !== 'owner';
+  $('ginfo-leave').hidden = !c.member;
+  $('ginfo-members-title').lastChild.textContent = ch ? ' Подписчики' : ' Участники';
+  const list = c.members || [];
+  $('ginfo-members').replaceChildren(...(list.length ? list : []).map((n) => {
+    const av = h('span', { class: 'avatar sm' });
+    const k = state.contacts.get(n);
+    renderAvatar(av, n, k?.avatar || '');
+    const isOwner = n === c.owner, isAdm = c.admins?.includes(n);
+    const act = (label, fn, cls = '') => h('button', { type: 'button', class: 'btn sm ' + cls, onclick: fn }, label);
+    const acts = [];
+    if (n !== state.me.name && admin && !isOwner && (c.role === 'owner' || !isAdm))
+      acts.push(act('Удалить', () => gAction({ t: 'g.kick', name: n }, `Удалить ${n}?`), 'danger'));
+    if (c.role === 'owner' && n !== state.me.name)
+      acts.push(act(isAdm ? 'Снять админа' : 'Сделать админом', () => gAction({ t: 'g.admin', name: n, on: !isAdm })));
+    return h('div', { class: 'gm' },
+      h('button', { type: 'button', class: 'gm-who', onclick: () => openDM(n) }, av, h('span', {}, n === state.me.name ? `${n} (вы)` : n),
+        isOwner ? h('span', { class: 'tag', title: 'Создатель' }, icon('crown'), ' создатель') : isAdm ? h('span', { class: 'tag' }, 'админ') : null),
+      h('div', { class: 'gm-actions' }, acts));
+  }), list.length ? null : h('p', { class: 'muted small' }, ch ? 'Список подписчиков видят только админы канала.' : 'Список участников появится после вступления.'));
+}
+async function gAction(req, ask) {
+  const c = state.contacts.get(ginfoFor);
+  if (ask && !confirm(ask)) return;
+  try { const r = await state.net.request({ ...req, id: c.id }); if (r.group) await upsertGroup(r.group); return r; }
+  catch (e) { toast(e.message); }
+}
+$('ginfo-copy').addEventListener('click', async () => {
+  const c = state.contacts.get(ginfoFor);
+  try { await navigator.clipboard.writeText(groupLink(c)); toast('Ссылка скопирована'); } catch { toast('Не удалось скопировать'); }
+});
+$('ginfo-qr').addEventListener('click', () => {
+  const c = state.contacts.get(ginfoFor);
+  showQR(groupLink(c), c.title, c.kind === 'channel' ? 'Отсканируйте код, чтобы подписаться на канал.' : 'Отсканируйте код, чтобы вступить в группу.');
+});
+$('ginfo-reset').addEventListener('click', () => gAction({ t: 'g.edit', resetInvite: true }, 'Сбросить ссылку? Старая перестанет работать.').then((r) => r && toast('Ссылка обновлена')));
+$('ginfo-add-btn').addEventListener('click', async () => {
+  const name = $('ginfo-add').value.trim().toLowerCase().replace(/^@/, '');
+  if (!name) return;
+  const r = await gAction({ t: 'g.add', name });
+  if (r) { $('ginfo-add').value = ''; toast(`${name} добавлен(а)`); }
+});
+$('ginfo-rename').addEventListener('click', () => {
+  const c = state.contacts.get(ginfoFor);
+  const t = prompt('Новое название', c.title);
+  if (t && t.trim()) gAction({ t: 'g.edit', title: t });
+});
+$('ginfo-leave').addEventListener('click', async () => {
+  const c = state.contacts.get(ginfoFor);
+  if (!confirm(c.kind === 'channel' ? `Отписаться от «${c.title}»?` : `Выйти из «${c.title}»?`)) return;
+  try {
+    await state.net.request({ t: 'g.leave', id: c.id });
+    c.member = false; c.role = ''; c.left = true;
+    await contacts.put(c);
+    $('dlg-ginfo').close();
+    renderList(); renderHeader(c);
+  } catch (e) { toast(e.message); }
+});
+$('ginfo-delete').addEventListener('click', async () => {
+  const c = state.contacts.get(ginfoFor);
+  if (!confirm(`Удалить «${c.title}» для всех? Это нельзя отменить.`)) return;
+  const r = await gAction({ t: 'g.delete' });
+  if (r) { $('dlg-ginfo').close(); groupGone(c.id, false); }
+});
+
+// ---------------- звонки ----------------
+initCalls({ state, ensureContact, toast, renderAvatar, notify, onLog: () => { if (state.tab === 'calls') renderCalls(); renderMissed(); } });
+$('call-audio-btn').addEventListener('click', () => state.active && startCall(state.active, false));
+$('call-video-btn').addEventListener('click', () => state.active && startCall(state.active, true));
+
+async function renderMissed() {
+  const n = (await kv.get('missedCalls')) || 0;
+  $('tab-missed').hidden = !n;
+  $('tab-missed').textContent = String(n);
+}
+renderMissed();
+
+async function renderCalls() {
+  await kv.set('missedCalls', 0);
+  renderMissed();
+  const list = (await kv.get('calls')) || [];
+  $('calls-empty').hidden = list.length > 0;
+  const label = { ok: '', missed: 'пропущенный', declined: 'отклонён', busy: 'занято', noanswer: 'нет ответа', failed: 'не удался', ended: 'отменён' };
+  $('call-list').replaceChildren(...list.map((x) => {
+    const av = h('span', { class: 'avatar' });
+    renderAvatar(av, x.peer, state.contacts.get(x.peer)?.avatar || '');
+    const missed = x.dir === 'in' && x.status !== 'ok';
+    const dur = x.dur ? `${Math.floor(x.dur / 60)}:${String(x.dur % 60).padStart(2, '0')}` : label[x.status] || '';
+    return h('div', { class: 'chat-item call-item' + (missed ? ' missed' : '') },
+      h('button', { type: 'button', class: 'ci-open', onclick: () => openDM(x.peer) }, av,
+        h('span', { class: 'ci-body' },
+          h('span', { class: 'ci-top' }, h('span', { class: 'ci-name' }, x.peer), h('span', { class: 'ci-time' }, shortTime(x.ts))),
+          h('span', { class: 'ci-bottom' }, h('span', { class: 'ci-last' },
+            icon(missed ? 'phone-missed' : x.dir === 'in' ? 'phone-incoming' : 'phone-outgoing'),
+            ` ${x.video ? 'Видео' : 'Аудио'}${dur ? ' · ' + dur : ''}`)))),
+      h('button', { type: 'button', class: 'icon-btn', title: 'Позвонить', onclick: async () => { try { await ensureContact(x.peer); startCall(x.peer, !!x.video); } catch (e) { toast(e.message); } } }, icon(x.video ? 'video' : 'phone')));
+  }));
+}

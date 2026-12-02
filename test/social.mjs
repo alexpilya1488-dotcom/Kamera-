@@ -29,8 +29,8 @@ async function user(name, { vp = { width: 1100, height: 720 }, url = URL } = {})
   await p.waitForSelector('#conn[data-s="on"]');
   return p;
 }
-const openSettings = (p) => p.click('#me-btn');
-const closeSettings = (p) => p.click('#dlg-settings button[value=ok]');
+const openSettings = (p) => p.click('#tab-settings');
+const closeSettings = (p) => p.click('#tab-chats');
 
 try {
   const alice = await user('alice');
@@ -148,8 +148,7 @@ try {
 
   // На сервере нет паролей и текста сообщений
   await new Promise((r2) => setTimeout(r2, 400));
-  const db = srv.dump().toString('utf8');
-  for (const s of [PASS, 'Привет по ссылке', 'не должно уйти']) if (db.includes(s)) fail('на сервере открытые данные: ' + s);
+  for (const s of [PASS, 'Привет по ссылке', 'не должно уйти']) if (srv.has(s)) fail('на сервере открытые данные: ' + s);
 
   console.log('OK: поиск, статус в сети, скрытие из поиска и времени, приглашения, админ: запрет писать, блокировка, возврат доступа');
 } catch (e) {

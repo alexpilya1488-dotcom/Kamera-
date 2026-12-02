@@ -122,8 +122,7 @@ try {
 
   // Проверка сервера: открытого текста нет
   await new Promise((r) => setTimeout(r, 400));
-  const dbText = srv.dump().toString('latin1') + srv.dump().toString('utf8');
-  for (const s of [SECRET, 'Привет', 'Пока тебя', 'второе устройство', PASS]) if (dbText.includes(s)) fail('открытый текст на сервере: ' + s);
+  for (const s of [SECRET, 'Привет', 'Пока тебя', 'второе устройство', PASS]) if (srv.has(s)) fail('открытый текст на сервере: ' + s);
 
   console.log('OK: регистрация по паролю, вход со второго устройства, пин-код, шифрованная переписка, доставка, офлайн-очередь, коды безопасности');
 } catch (e) {

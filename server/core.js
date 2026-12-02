@@ -5,11 +5,17 @@
 // пакеты (iv + шифротекст).
 //
 // Ядро не знает, где оно запущено. Ему передают:
-//   db         — состояние { users, queue, meta } (уже загруженное из хранилища);
-//   store      — куда сохранять изменения: user(name), queueAdd(pkt), queueDel(pkts), meta();
+//   db         — состояние { users, queue, groups, meta } (уже загруженное из хранилища);
+//   store      — куда сохранять изменения: user(name), queueAdd(pkt), queueDel(pkts), group(id), meta();
 //   transport  — all(): список соединений; у соединения: data (объект состояния),
 //                persist() (сохранить data), send(string), close().
 //   admins     — Set логинов администраторов.
+//   iceServers — STUN/TURN-серверы для звонков (передаются клиентам).
+//
+// Группы и закрытые каналы шифруются сквозным шифрованием: отправитель шифрует
+// сообщение отдельно для каждого участника, сервер лишь раскладывает копии.
+// Открытые каналы — публичные: их посты хранятся на сервере открытым текстом,
+// чтобы новые подписчики видели историю (как публичная страница).
 
 export const NAME_RE = /^[a-z0-9_]{3,24}$/;
 const AVATAR_RE = /^[a-z0-9_-]{0,40}$/;
@@ -23,6 +29,13 @@ const MAX_QUEUE = 2000;              // недоставленных сообщ�
 export const QUEUE_TTL = 30 * 24 * 3600e3; // 30 дней храним недоставленное
 const MIN_ITER = 100000;
 const MAX_WATCH = 60;                // за сколькими статусами «в сети» следит одно соединение
+export const MAX_GROUP = 200;        // участников в группе / закрытом канале (шифрование на каждого)
+const MAX_OPEN_CHANNEL = 100000;     // подписчиков открытого канала
+const MAX_POSTS = 300;               // постов открытого канала хранится на сервере
+const MAX_POST_LEN = 4000;
+const MAX_GROUPS_PER_USER = 300;
+const GID_RE = /^[A-Za-z0-9_-]{8,24}$/;
+export const DEFAULT_ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -71,8 +84,8 @@ async function hashAuth(authB64, saltB64) {
   return b64(await subtle.digest('SHA-256', buf));
 }
 
-export function createHub({ db, store, transport, admins = new Set(), log = console }) {
-  db.users ||= {}; db.queue ||= {}; db.meta ||= {};
+export function createHub({ db, store, transport, admins = new Set(), log = console, iceServers = DEFAULT_ICE }) {
+  db.users ||= {}; db.queue ||= {}; db.meta ||= {}; db.groups ||= {};
   if (!db.meta.secret) { db.meta.secret = b64(rand(32)); store.meta(); }
 
   const isAdmin = (name) => admins.has(name);
@@ -147,11 +160,63 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
     for (const x of conns()) if (x.data.user === inviter) x.send(JSON.stringify({ t: 'me', me: selfUser(inviter) }));
   }
 
+  // участники одной группы видят друг друга (нужны ключи для шифрования)
+  const shareGroup = (a, b) => {
+    const ga = db.users[a]?.groups || [];
+    return ga.some((id) => db.groups[id]?.members.includes(b));
+  };
   const canSee = (viewer, target) => {
     const u = db.users[target];
     if (!u || u.banned) return false;
-    return viewer === target || u.discoverable !== false || (u.allow || []).includes(viewer) || isAdmin(viewer);
+    return viewer === target || u.discoverable !== false || (u.allow || []).includes(viewer) || isAdmin(viewer) || shareGroup(viewer, target);
   };
+
+  // ---------- группы и каналы ----------
+  const touchGroup = (id) => store.group(id);
+  const isE2E = (g) => !(g.kind === 'channel' && g.open);
+  const isGAdmin = (g, name) => g.owner === name || g.admins.includes(name);
+  const groupView = (g, viewer) => {
+    const member = g.members.includes(viewer);
+    const admin = isGAdmin(g, viewer);
+    const v = {
+      id: g.id, kind: g.kind, title: g.title, about: g.about, open: g.open, owner: g.owner,
+      admins: g.admins, count: g.members.length, member, role: g.owner === viewer ? 'owner' : admin ? 'admin' : member ? 'member' : '',
+      created: g.created,
+    };
+    // список участников: в группе — всем участникам, в канале — только админам
+    if (member && (g.kind === 'group' || admin)) v.members = g.members;
+    if (member && (admin || g.open)) v.invite = g.invite;
+    return v;
+  };
+  const notifyGroup = (g, extra = []) => {
+    for (const n of new Set([...g.members, ...extra])) for (const c of connsOf(n)) send(c, { t: 'g.update', group: groupView(g, n) });
+  };
+  const userGroups = (name) => (db.users[name].groups ||= []);
+  function addMember(g, name) {
+    if (g.members.includes(name)) return;
+    g.members.push(name);
+    const ug = userGroups(name);
+    if (!ug.includes(g.id)) ug.push(g.id);
+    touch(name); touchGroup(g.id);
+  }
+  function removeMember(g, name) {
+    g.members = g.members.filter((x) => x !== name);
+    g.admins = g.admins.filter((x) => x !== name);
+    const u = db.users[name];
+    if (u?.groups) { u.groups = u.groups.filter((x) => x !== g.id); touch(name); }
+    if (g.owner === name) g.owner = g.admins[0] || g.members[0] || '';
+    if (!g.members.length) { delete db.groups[g.id]; store.group(g.id); return; }
+    touchGroup(g.id);
+  }
+  const findGroup = (m) => {
+    if (m.invite) {
+      if (typeof m.invite !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(m.invite)) return null;
+      return Object.values(db.groups).find((g) => g.invite === m.invite) || null;
+    }
+    return GID_RE.test(m.id || '') ? db.groups[m.id] || null : null;
+  };
+  const cleanTitle = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 64);
+  const cleanAbout = (t) => String(t || '').trim().slice(0, 300);
 
   // Статус «в сети»: взаимно — кто скрыл свой, не видит чужой.
   const presenceFor = (viewer, target) => {
@@ -171,7 +236,7 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
     c.persist();
     db.users[name].lastSeen = Date.now();
     touch(name);
-    send(c, { t: 'ready', me: selfUser(name) });
+    send(c, { t: 'ready', me: selfUser(name), iceServers });
     for (const m of db.queue[name] || []) send(c, { t: 'msg', ...m });
     if (!wasOnline) notifyPresence(name);
   }
@@ -349,6 +414,186 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
           return;
         }
 
+        // ---------- группы и каналы ----------
+        case 'g.create': {
+          const kind = m.kind === 'channel' ? 'channel' : 'group';
+          const title = cleanTitle(m.title);
+          if (!title) return fail('title', 'Введите название');
+          if (me.muted) return fail('muted', 'Администратор запретил вам отправлять сообщения');
+          if (userGroups(meName).length >= MAX_GROUPS_PER_USER) return fail('limit', 'Слишком много групп');
+          const g = {
+            id: randUrl(9), kind, title, about: cleanAbout(m.about), open: !!m.open, owner: meName,
+            admins: [], members: [], invite: randUrl(12), created: now,
+          };
+          if (kind === 'channel' && g.open) g.posts = [];
+          db.groups[g.id] = g;
+          addMember(g, meName);
+          return reply({ t: 'group', group: groupView(g, meName) });
+        }
+        case 'g.get': {
+          const g = findGroup(m);
+          if (!g || (!g.open && !g.members.includes(meName) && !m.invite)) return fail('nogroup', 'Группа не найдена');
+          return reply({ t: 'group', group: groupView(g, meName) });
+        }
+        case 'g.mine': {
+          const ids = userGroups(meName).filter((id) => db.groups[id]?.members.includes(meName));
+          return reply({ t: 'groups', groups: ids.map((id) => groupView(db.groups[id], meName)) });
+        }
+        case 'g.search': {
+          const q = String(m.q || '').toLowerCase().trim();
+          if (q.length < 2) return reply({ t: 'groups', groups: [] });
+          const out = [];
+          for (const g of Object.values(db.groups)) {
+            if (!g.open || !g.title.toLowerCase().includes(q)) continue;
+            out.push(groupView(g, meName));
+            if (out.length >= 10) break;
+          }
+          return reply({ t: 'groups', groups: out });
+        }
+        case 'g.join': {
+          const g = findGroup(m);
+          if (!g) return fail('nogroup', m.invite ? 'Ссылка-приглашение недействительна' : 'Группа не найдена');
+          if (!g.open && !(m.invite && g.invite === m.invite)) return fail('closed', 'Это закрытая группа: вступить можно только по приглашению');
+          if (!g.members.includes(meName)) {
+            if (g.members.length >= (isE2E(g) ? MAX_GROUP : MAX_OPEN_CHANNEL)) return fail('full', 'В группе нет мест');
+            if (userGroups(meName).length >= MAX_GROUPS_PER_USER) return fail('limit', 'Слишком много групп');
+            addMember(g, meName);
+            notifyGroup(g);
+          }
+          return reply({ t: 'group', group: groupView(g, meName) });
+        }
+        case 'g.leave': {
+          const g = findGroup(m);
+          if (!g || !g.members.includes(meName)) return reply({ t: 'ok' });
+          removeMember(g, meName);
+          if (db.groups[g.id]) notifyGroup(g);
+          return reply({ t: 'ok' });
+        }
+        case 'g.add': {
+          const g = findGroup(m);
+          const name = String(m.name || '').toLowerCase();
+          if (!g || !g.members.includes(meName)) return fail('nogroup', 'Группа не найдена');
+          const may = isGAdmin(g, meName) || (g.kind === 'group' && g.open);
+          if (!may) return fail('forbidden', 'Добавлять участников могут только админы');
+          if (!db.users[name] || !canSee(meName, name)) return fail('nouser', 'Пользователь не найден');
+          if (g.members.includes(name)) return reply({ t: 'group', group: groupView(g, meName) });
+          if (g.members.length >= (isE2E(g) ? MAX_GROUP : MAX_OPEN_CHANNEL)) return fail('full', 'В группе нет мест');
+          addMember(g, name);
+          notifyGroup(g);
+          return reply({ t: 'group', group: groupView(g, meName) });
+        }
+        case 'g.kick': {
+          const g = findGroup(m);
+          const name = String(m.name || '').toLowerCase();
+          if (!g || !isGAdmin(g, meName)) return fail('forbidden', 'Нет прав');
+          if (name === g.owner) return fail('forbidden', 'Нельзя удалить создателя');
+          if (g.admins.includes(name) && g.owner !== meName) return fail('forbidden', 'Админа может удалить только создатель');
+          if (!g.members.includes(name)) return reply({ t: 'group', group: groupView(g, meName) });
+          removeMember(g, name);
+          for (const c of connsOf(name)) send(c, { t: 'g.gone', id: g.id, kicked: true });
+          notifyGroup(g);
+          return reply({ t: 'group', group: groupView(g, meName) });
+        }
+        case 'g.admin': {
+          const g = findGroup(m);
+          const name = String(m.name || '').toLowerCase();
+          if (!g || g.owner !== meName) return fail('forbidden', 'Назначать админов может только создатель');
+          if (!g.members.includes(name) || name === g.owner) return fail('nouser', 'Пользователь не найден');
+          g.admins = g.admins.filter((x) => x !== name);
+          if (m.on) g.admins.push(name);
+          touchGroup(g.id);
+          notifyGroup(g);
+          return reply({ t: 'group', group: groupView(g, meName) });
+        }
+        case 'g.edit': {
+          const g = findGroup(m);
+          if (!g || !isGAdmin(g, meName)) return fail('forbidden', 'Нет прав');
+          if (m.title !== undefined) { const t = cleanTitle(m.title); if (!t) return fail('title', 'Введите название'); g.title = t; }
+          if (m.about !== undefined) g.about = cleanAbout(m.about);
+          if (m.resetInvite) g.invite = randUrl(12);
+          touchGroup(g.id);
+          notifyGroup(g);
+          return reply({ t: 'group', group: groupView(g, meName) });
+        }
+        case 'g.delete': {
+          const g = findGroup(m);
+          if (!g || g.owner !== meName) return fail('forbidden', 'Удалить может только создатель');
+          const members = [...g.members];
+          for (const n of members) { const u = db.users[n]; if (u?.groups) { u.groups = u.groups.filter((x) => x !== g.id); touch(n); } }
+          delete db.groups[g.id];
+          store.group(g.id);
+          for (const n of members) for (const c of connsOf(n)) send(c, { t: 'g.gone', id: g.id });
+          return reply({ t: 'ok' });
+        }
+        case 'g.keys': {
+          const g = findGroup(m);
+          if (!g || !g.members.includes(meName) || !isE2E(g)) return fail('nogroup', 'Группа не найдена');
+          return reply({ t: 'keys', users: g.members.map(publicUser).filter(Boolean) });
+        }
+        case 'g.send': {
+          // зашифрованная рассылка: box = { логин: { iv, ct } } — копия для каждого участника
+          const g = findGroup(m);
+          if (!g || !g.members.includes(meName) || !isE2E(g)) return fail('nogroup', 'Группа не найдена');
+          if (g.kind === 'channel' && !isGAdmin(g, meName)) return fail('forbidden', 'Писать в канал могут только админы');
+          if (me.muted) return fail('muted', 'Администратор запретил вам отправлять сообщения');
+          if (typeof m.mid !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(m.mid)) return fail('id', 'id');
+          if (!m.box || typeof m.box !== 'object') return fail('box', 'box');
+          for (const [to, b] of Object.entries(m.box)) {
+            if (to === meName || !g.members.includes(to) || !db.users[to] || db.users[to].banned) continue;
+            if (!b || !isB64(b.iv, 24) || !isB64(b.ct, MAX_CT)) continue;
+            const q = (db.queue[to] ||= []);
+            if (q.length >= MAX_QUEUE || q.some((x) => x.id === m.mid && x.from === meName)) continue;
+            const pkt = { id: m.mid, from: meName, to, g: g.id, iv: b.iv, ct: b.ct, rts: now };
+            q.push(pkt);
+            store.queueAdd(pkt);
+            sendTo(to, { t: 'msg', ...pkt });
+          }
+          me.sent = (me.sent || 0) + 1;
+          touch(meName);
+          return reply({ t: 'sent', id: m.mid, rts: now });
+        }
+        case 'g.post': {
+          // открытый канал: пост публичный и хранится на сервере
+          const g = findGroup(m);
+          if (!g || g.kind !== 'channel' || !g.open) return fail('nogroup', 'Канал не найден');
+          if (!isGAdmin(g, meName)) return fail('forbidden', 'Писать в канал могут только админы');
+          if (me.muted) return fail('muted', 'Администратор запретил вам отправлять сообщения');
+          if (typeof m.mid !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(m.mid)) return fail('id', 'id');
+          const text = String(m.text || '').slice(0, MAX_POST_LEN);
+          if (!text.trim()) return fail('text', 'Пустой пост');
+          g.posts ||= [];
+          if (!g.posts.some((p) => p.id === m.mid)) {
+            const post = { id: m.mid, from: meName, text, ts: now };
+            g.posts.push(post);
+            if (g.posts.length > MAX_POSTS) g.posts.splice(0, g.posts.length - MAX_POSTS);
+            touchGroup(g.id);
+            for (const n of g.members) if (n !== meName) sendTo(n, { t: 'g.post', g: g.id, post });
+          }
+          me.sent = (me.sent || 0) + 1;
+          touch(meName);
+          return reply({ t: 'sent', id: m.mid, rts: now });
+        }
+        case 'g.history': {
+          const g = findGroup(m);
+          if (!g || g.kind !== 'channel' || !g.open) return fail('nogroup', 'Канал не найден');
+          const after = Number(m.after) || 0;
+          return reply({ t: 'posts', posts: (g.posts || []).filter((p) => p.ts > after).slice(-100) });
+        }
+
+        // ---------- звонки ----------
+        // Сигналы WebRTC (offer/answer) зашифрованы ключом пары, сервер их только
+        // передаёт и не хранит. Сам звонок идёт напрямую между устройствами
+        // (DTLS-SRTP); отпечатки ключей DTLS внутри зашифрованного сигнала.
+        case 'call': {
+          const to = String(m.to || '').toLowerCase();
+          if (!db.users[to] || db.users[to].banned || !canSee(meName, to)) return fail('nouser', 'Пользователь не найден');
+          if (!isB64(m.iv, 24) || !isB64(m.ct, MAX_CT)) return fail('ct', 'ct');
+          if (typeof m.id !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(m.id)) return fail('id', 'id');
+          if (!isOnline(to)) return fail('offline', 'Собеседник не в сети');
+          sendTo(to, { t: 'call', from: meName, id: m.id, iv: m.iv, ct: m.ct });
+          return reply({ t: 'ok' });
+        }
+
         // ---------- администрирование ----------
         // Админ управляет доступом, но НЕ может читать переписку:
         // сообщения зашифрованы ключами пользователей.
@@ -370,6 +615,7 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
             users: Object.keys(db.users).length, online: onlineNow.size,
             banned: Object.values(db.users).filter((u) => u.banned).length,
             queued: Object.values(db.queue).reduce((s, x) => s + x.length, 0),
+            groups: Object.keys(db.groups).length,
           };
           return reply({ t: 'admin.users', users, stats, total: all.length });
         }

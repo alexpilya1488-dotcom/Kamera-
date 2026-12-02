@@ -8,6 +8,8 @@ const ICONS = [
   'delete', 'scan-line', 'qr-code', 'check', 'check-check', 'clock', 'circle-alert', 'triangle-alert',
   'copy', 'share-2', 'settings', 'user', 'image', 'palette', 'server', 'eye-off', 'link', 'key-round',
   'log-out', 'search', 'x', 'users', 'gift', 'sparkles', 'cat', 'smile', 'download',
+  'message-circle', 'phone', 'phone-off', 'phone-incoming', 'phone-outgoing', 'phone-missed', 'video', 'video-off',
+  'mic', 'mic-off', 'info', 'megaphone', 'user-plus', 'user-minus', 'trash-2', 'pencil', 'crown', 'globe',
 ];
 const dir = 'node_modules/lucide-static/icons';
 const syms = ICONS.map((n) => {

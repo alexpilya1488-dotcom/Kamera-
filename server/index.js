@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { createHub, MAX_FRAME } from './core.js';
+import { createHub, MAX_FRAME, DEFAULT_ICE } from './core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -17,12 +17,14 @@ const WEB_DIR = path.join(ROOT, 'www');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const PORT = Number(process.env.PORT || 8080);
+// ICE_SERVERS — JSON со STUN/TURN для звонков, например [{"urls":"turn:host:3478","username":"u","credential":"p"}]
+const ICE = process.env.ICE_SERVERS ? JSON.parse(process.env.ICE_SERVERS) : DEFAULT_ICE;
 const ADMINS = new Set(String(process.env.ADMINS ?? 'haski').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean));
 
 // ---------- хранилище: весь db одним JSON (файл или строка в Postgres) ----------
 const DATABASE_URL = process.env.DATABASE_URL || '';
 let pool = null;
-let db = { users: {}, queue: {}, meta: {} };
+let db = { users: {}, queue: {}, groups: {}, meta: {} };
 if (DATABASE_URL) {
   const { default: pg } = await import('pg');
   pool = new pg.Pool({ connectionString: DATABASE_URL, max: 3, idleTimeoutMillis: 30e3 });
@@ -56,7 +58,7 @@ function flush() {
   return saving;
 }
 function save() { dirty = true; if (!saveTimer) saveTimer = setTimeout(flush, pool ? 800 : 200); }
-const store = { user: save, queueAdd: save, queueDel: save, meta: save };
+const store = { user: save, queueAdd: save, queueDel: save, group: save, meta: save };
 
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => {
   if (dirty || saveTimer) await flush();
@@ -97,7 +99,7 @@ const server = http.createServer((req, res) => {
 // ---------- WebSocket ----------
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_FRAME });
 const conns = new Set();
-const hub = createHub({ db, store, transport: { all: () => [...conns] }, admins: ADMINS });
+const hub = createHub({ db, store, transport: { all: () => [...conns] }, admins: ADMINS, iceServers: ICE });
 
 wss.on('connection', (ws) => {
   const c = { data: {}, persist() {}, send: (s) => ws.readyState === 1 && ws.send(s), close: () => ws.close() };

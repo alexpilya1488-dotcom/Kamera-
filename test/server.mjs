@@ -28,6 +28,11 @@ export async function startServer({ admins } = {}) {
       walk(dir);
       return Buffer.concat(out);
     },
+    // есть ли строка в хранилище: Node пишет UTF-8, хранилище Cloudflare — UTF-16 для не-латиницы
+    has(str) {
+      const buf = this.dump();
+      return buf.includes(Buffer.from(str, 'utf8')) || buf.includes(Buffer.from(str, 'utf16le'));
+    },
     async stop() {
       try { worker ? process.kill(-proc.pid, 'SIGTERM') : proc.kill('SIGTERM'); } catch { /* уже завершён */ }
       await new Promise((r) => setTimeout(r, 500));

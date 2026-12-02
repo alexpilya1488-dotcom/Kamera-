@@ -8,8 +8,8 @@
     "start": "node server/index.js",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node test/e2e.mjs && node test/social.mjs",
-    "test:worker": "TARGET=worker node test/e2e.mjs && TARGET=worker node test/social.mjs",
+    "test": "node test/e2e.mjs && node test/social.mjs && node test/groups.mjs",
+    "test:worker": "TARGET=worker node test/e2e.mjs && TARGET=worker node test/social.mjs && TARGET=worker node test/groups.mjs",
     "android:add": "cap add android",
     "android:sync": "cap sync android"
   },

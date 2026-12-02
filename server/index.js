@@ -145,10 +145,10 @@ const online = new Map(); // name -> Set<ws>
 function send(ws, obj) { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 function sendTo(name, obj) { for (const ws of online.get(name) || []) send(ws, obj); }
 
-// Администраторы задаются переменной окружения ADMINS=логин1,логин2.
+// Администраторы: переменная окружения ADMINS=логин1,логин2 (по умолчанию — haski).
 // Админ управляет доступом (блокировка, запрет писать), но НЕ может читать
 // переписку: сообщения зашифрованы ключами пользователей.
-const ADMINS = new Set(String(process.env.ADMINS || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean));
+const ADMINS = new Set(String(process.env.ADMINS ?? 'haski').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean));
 const isAdmin = (name) => ADMINS.has(name);
 
 function publicUser(name) {
@@ -429,4 +429,6 @@ wss.on('connection', (ws) => {
 server.listen(PORT, () => {
   console.log(`Матрёшка: http://localhost:${PORT}  (данные: ${DB_FILE})`);
   if (ADMINS.size) console.log(`Администраторы: ${[...ADMINS].join(', ')}`);
+  for (const a of ADMINS) if (!db.users[a])
+    console.warn(`⚠ Логин администратора «${a}» ещё не зарегистрирован — зарегистрируйте его первым, пока его не занял кто-то другой!`);
 });

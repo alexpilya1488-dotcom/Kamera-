@@ -1,5 +1,5 @@
 # Cloudflare Workers: сайт + сервер «Матрёшки». Деплой: npx wrangler deploy
-name = "matreshka"
+name = "kamera"           # имя Worker в Cloudflare (совпадает с проектом)
 main = "worker/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true      # публичный адрес matreshka.<поддомен>.workers.dev

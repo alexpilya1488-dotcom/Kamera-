@@ -426,6 +426,17 @@ wss.on('connection', (ws) => {
   });
 });
 
+// Пинг соединений раз в 25 с: прокси хостинга не рвут «тихие» WebSocket'ы,
+// а «мёртвые» соединения закрываются.
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.alive === false) { ws.terminate(); continue; }
+    ws.alive = false;
+    ws.ping();
+  }
+}, 25e3).unref();
+wss.on('connection', (ws) => { ws.alive = true; ws.on('pong', () => { ws.alive = true; }); });
+
 server.listen(PORT, () => {
   console.log(`Матрёшка: http://localhost:${PORT}  (данные: ${DB_FILE})`);
   if (ADMINS.size) console.log(`Администраторы: ${[...ADMINS].join(', ')}`);

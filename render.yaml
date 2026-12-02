@@ -1,0 +1,23 @@
+# Render Blueprint для сервера «Матрёшки».
+# Render → New → Blueprint → выбрать этот репозиторий.
+services:
+  - type: web
+    name: matreshka
+    runtime: node
+    plan: starter            # платный тариф: не засыпает и позволяет подключить диск
+    region: frankfurt        # ближайший к России регион Render
+    buildCommand: npm ci --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATA_DIR
+        value: /var/data     # база пользователей хранится на постоянном диске
+      - key: ADMINS
+        value: haski
+    disk:
+      name: matreshka-data
+      mountPath: /var/data
+      sizeGB: 1

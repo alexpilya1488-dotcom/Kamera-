@@ -3,7 +3,7 @@ name: Android APK
 on:
   push:
     branches: ['**']
-    paths: ['www/**', 'capacitor.config.json', 'package.json', 'package-lock.json', '.github/workflows/android.yml']
+    paths: ['www/**', 'android-res/**', 'capacitor.config.json', 'package.json', 'package-lock.json', '.github/workflows/android.yml']
   workflow_dispatch:
 
 jobs:
@@ -30,6 +30,8 @@ jobs:
           npx cap add android
           # разрешаем ws:// (для теста в локальной сети без HTTPS)
           sed -i 's/<application\b/<application android:usesCleartextTraffic="true"/' android/app/src/main/AndroidManifest.xml
+          # иконки и заставка «Матрёшки»
+          cp -r android-res/. android/app/src/main/res/
           npx cap sync android
 
       - name: Build debug APK

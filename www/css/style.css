@@ -52,7 +52,7 @@ label input { margin-top: 6px; }
 }
 .setup-card form { text-align: left; margin-top: 20px; }
 .setup-card .btn { width: 100%; padding: 13px; }
-.setup-logo { width: 72px; height: 72px; }
+.setup-logo { height: 110px; width: auto; max-width: 70%; filter: drop-shadow(4px 5px 0 rgb(0 0 0 / .6)); }
 .setup-card h1 { margin: 10px 0 6px; font-size: 26px; }
 
 /* ---------- раскладка ---------- */

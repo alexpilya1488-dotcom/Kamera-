@@ -407,7 +407,7 @@ function askNotify() {
 }
 function notify(from, text) {
   if (!document.hidden || isNative || !('Notification' in window) || Notification.permission !== 'granted') return;
-  try { new Notification(from, { body: text.slice(0, 120), tag: from, icon: 'assets/icons/icon.svg' }); } catch {}
+  try { new Notification(from, { body: text.slice(0, 120), tag: from, icon: 'assets/icons/icon-192.png' }); } catch {}
 }
 
 // ---------------- обработчики ----------------

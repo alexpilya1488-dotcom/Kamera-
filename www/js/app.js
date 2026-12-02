@@ -95,7 +95,7 @@ function wsUrl(server) {
 }
 
 // основной сервер (Cloudflare Workers) — для Android-приложения
-const MAIN_SERVER = 'https://kamera.alexpilya1488.workers.dev';
+const MAIN_SERVER = 'https://kamera.matreshka.workers.dev';
 
 function defaultServer() {
   if (!isNative && /^https?:$/.test(location.protocol)) return location.origin;

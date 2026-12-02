@@ -3,7 +3,39 @@
    Тема выбирается в настройках (data-theme на <html>).
    ========================================================== */
 
+/* «Закат» — под аватарки: комикс, чёрный контур, закатное небо, хаки */
 :root,
+:root[data-theme="sunset"] {
+  --bg: #140c10;
+  --surface: #1d1318;
+  --surface-2: #2a1c22;
+  --border: #3b2830;
+  --text: #fbe9d4;          /* кремовый */
+  --muted: #b39187;
+  --accent: #ef8a4c;        /* закатный оранжевый */
+  --accent-text: #1a0d0a;
+  --bubble-out: linear-gradient(135deg, #f19a57, #e45c5d);
+  --bubble-out-text: #1a0d0a;
+  --bubble-in: #2c1d24;
+  --bubble-in-text: #fbe9d4;
+  --chat-bg: #120a0e;
+  --ok: #a8d46f;
+  --warn: #f9b46d;
+  --danger: #ff6b6b;
+  --shadow: 0 8px 30px rgb(0 0 0 / .55);
+  --ink: #050303;           /* комиксный контур */
+}
+
+/* комиксные детали темы «Закат» */
+:root[data-theme="sunset"] .msg { border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink); }
+:root[data-theme="sunset"] .avatar { box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px #c9a35a; }
+:root[data-theme="sunset"] .send,
+:root[data-theme="sunset"] .btn.primary { border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--ink); }
+:root[data-theme="sunset"] .ci-unread { border: 1.5px solid var(--ink); }
+:root[data-theme="sunset"] .setup-card { border: 2px solid var(--ink); box-shadow: 6px 6px 0 var(--ink), var(--shadow); }
+:root[data-theme="sunset"] .day { border: 1.5px solid var(--ink); }
+:root[data-theme="sunset"] .peer-name, :root[data-theme="sunset"] .setup-card h1 { letter-spacing: .02em; }
+
 :root[data-theme="night"] {
   --bg: #0f1115;            /* фон приложения */
   --surface: #171a21;       /* панели, шапки */

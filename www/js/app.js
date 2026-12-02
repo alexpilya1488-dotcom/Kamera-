@@ -12,7 +12,7 @@ const state = {
   assets: { avatars: [], backgrounds: [], themes: [] },
   contacts: new Map(),
   active: null,      // имя открытого собеседника
-  settings: { theme: 'night', bg: 'dots' },
+  settings: { theme: 'sunset', bg: 'sunset' },
 };
 
 // ---------------- утилиты интерфейса ----------------
@@ -76,7 +76,7 @@ function applyLook() {
     root.setProperty('--chat-bg-image', 'none');
   }
   const meta = document.querySelector('meta[name="theme-color"]');
-  meta.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0f1115';
+  meta.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#140c10';
 }
 
 async function saveSettings() {
@@ -289,7 +289,7 @@ async function openChat(name) {
 }
 
 function renderPeerStatus(c) {
-  $('peer-status').textContent = c.verified ? '🔒 Шифрование · ключи проверены' : '🔒 Шифрование · ключи не проверены';
+  $('peer-status').textContent = c.verified ? '🔒 Ключи проверены' : '🔒 Ключи не проверены';
   $('verify-btn').classList.toggle('ok', !!c.verified);
   const w = $('key-warning');
   if (c.pending) {
@@ -497,9 +497,9 @@ function openSettings() {
   const ag = $('avatar-grid');
   const own = h('span', { class: 'avatar' });
   renderAvatar(own, state.me.name, '');
-  const opts = [{ id: '', el: own }, ...state.assets.avatars.map((a) => ({ id: a.id, el: h('span', { class: 'avatar' }, h('img', { src: 'assets/' + a.file, alt: '' })) }))];
+  const opts = [{ id: '', el: own }, ...state.assets.avatars.map((a) => ({ id: a.id, name: a.name, el: h('span', { class: 'avatar' }, h('img', { src: 'assets/' + a.file, alt: '' })) }))];
   ag.replaceChildren(...opts.map((o) => h('button', {
-    type: 'button', class: 'pick' + (o.id === (state.me.avatar || '') ? ' on' : ''),
+    type: 'button', title: o.name || 'Буква ника', class: 'pick' + (o.id === (state.me.avatar || '') ? ' on' : ''),
     onclick: async () => {
       try {
         await state.net.request({ t: 'profile', avatar: o.id });

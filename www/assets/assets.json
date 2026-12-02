@@ -1,18 +1,19 @@
 {
   "_help": "Сюда добавляются ваши картинки. Положите файл в папку avatars/ или backgrounds/ и допишите строку ниже. id — латиница/цифры/_/-.",
   "avatars": [
-    { "id": "a_fox", "file": "avatars/fox.svg" },
-    { "id": "a_cat", "file": "avatars/cat.svg" },
-    { "id": "a_owl", "file": "avatars/owl.svg" },
-    { "id": "a_bolt", "file": "avatars/bolt.svg" }
+    { "id": "a_hawk", "name": "Ястреб", "file": "avatars/hawk.webp" },
+    { "id": "a_cat", "name": "Кот", "file": "avatars/cat.webp" },
+    { "id": "a_husky", "name": "Хаски", "file": "avatars/husky.webp" }
   ],
   "backgrounds": [
+    { "id": "sunset", "name": "Закат", "file": "backgrounds/sunset.svg" },
     { "id": "none", "name": "Без фона" },
     { "id": "dots", "name": "Точки", "file": "backgrounds/dots.svg", "tile": true },
     { "id": "waves", "name": "Волны", "file": "backgrounds/waves.svg", "tile": true },
     { "id": "glow", "name": "Сияние", "file": "backgrounds/glow.svg" }
   ],
   "themes": [
+    { "id": "sunset", "name": "Закат" },
     { "id": "night", "name": "Ночь" },
     { "id": "day", "name": "День" },
     { "id": "neon", "name": "Неон" }

@@ -12,7 +12,7 @@ const URL = `http://localhost:${PORT}/`;
 const PASS = 'correct horse battery';
 const shots = process.env.SHOTS;
 
-const srv = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, DATA_DIR: DATA, ADMINS: 'boss' }, stdio: 'inherit' });
+const srv = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, DATA_DIR: DATA, ADMINS: 'boss', DATABASE_URL: '' }, stdio: 'inherit' });
 const fail = (msg) => { console.error('FAIL:', msg); srv.kill(); process.exit(1); };
 await new Promise((r) => setTimeout(r, 600));
 const browser = await chromium.launch();

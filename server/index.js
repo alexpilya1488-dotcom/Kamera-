@@ -26,25 +26,61 @@ const MAX_CT = 64 * 1024;           // максимальный размер ш�
 const MAX_QUEUE = 2000;             // недоставленных сообщений на пользователя
 const QUEUE_TTL = 30 * 24 * 3600e3; // 30 дней храним недоставленное
 
-// ---------- хранилище (JSON-файл, без нативных зависимостей) ----------
+// ---------- хранилище ----------
+// DATABASE_URL задан → храним состояние в Postgres (например, бесплатный Neon):
+//   нужно для бесплатного тарифа Render, где файлы стираются при перезапуске.
+// Иначе → JSON-файл в DATA_DIR.
+const DATABASE_URL = process.env.DATABASE_URL || '';
+let pool = null;
 let db = { users: {}, queue: {} };
-try {
-  db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-  db.users ||= {}; db.queue ||= {};
-} catch { /* первый запуск */ }
-db.secret ||= randomBytes(32).toString('base64'); // для «фальшивой» соли несуществующих ников
 
-let saveTimer = null;
-function save() {
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
+if (DATABASE_URL) {
+  const { default: pg } = await import('pg');
+  pool = new pg.Pool({ connectionString: DATABASE_URL, max: 3, idleTimeoutMillis: 30e3 });
+  pool.on('error', (e) => console.error('Postgres:', e.message));
+  await pool.query(`create table if not exists matreshka_state (
+    id int primary key, data jsonb not null, updated_at timestamptz not null default now())`);
+  const r = await pool.query('select data from matreshka_state where id = 1');
+  if (r.rows[0]) db = r.rows[0].data;
+  console.log(`Хранилище: Postgres (${Object.keys(db.users || {}).length} пользователей)`);
+} else {
+  try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { /* первый запуск */ }
+  console.log(`Хранилище: файл ${DB_FILE}`);
+}
+db.users ||= {}; db.queue ||= {};
+db.secret ||= randomBytes(32).toString('base64'); // для «фальшивой» соли несуществующих логинов
+
+let saveTimer = null, saving = Promise.resolve(), dirty = false;
+async function writeNow() {
+  dirty = false;
+  const json = JSON.stringify(db);
+  if (pool) {
+    await pool.query(
+      `insert into matreshka_state (id, data, updated_at) values (1, $1::jsonb, now())
+       on conflict (id) do update set data = excluded.data, updated_at = now()`, [json]);
+  } else {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     const tmp = DB_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(db));
+    fs.writeFileSync(tmp, json);
     fs.renameSync(tmp, DB_FILE);
-  }, 200);
+  }
 }
+function flush() {
+  clearTimeout(saveTimer); saveTimer = null;
+  saving = saving.then(writeNow).catch((e) => { dirty = true; console.error('Сохранение не удалось:', e.message); });
+  return saving;
+}
+function save() {
+  dirty = true;
+  if (!saveTimer) saveTimer = setTimeout(flush, pool ? 800 : 200);
+}
+// Хостинг перезапускает сервер сигналом SIGTERM — успеваем сохранить данные.
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => {
+  console.log(`${sig}: сохраняю данные…`);
+  if (dirty || saveTimer) await flush();
+  await pool?.end().catch(() => {});
+  process.exit(0);
+});
 
 function pruneQueues() {
   const now = Date.now();
@@ -437,8 +473,19 @@ setInterval(() => {
 }, 25e3).unref();
 wss.on('connection', (ws) => { ws.alive = true; ws.on('pong', () => { ws.alive = true; }); });
 
+// Бесплатный Render усыпляет сервер после 15 минут без входящих запросов.
+// Раз в 10 минут обращаемся к себе по внешнему адресу (Render задаёт RENDER_EXTERNAL_URL).
+const SELF_URL = process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_URL || '';
+if (SELF_URL && process.env.KEEPALIVE !== 'off') {
+  setInterval(() => {
+    fetch(SELF_URL.replace(/\/$/, '') + '/health', { signal: AbortSignal.timeout(20e3) })
+      .catch((e) => console.warn('keep-alive:', e.message));
+  }, 10 * 60e3);
+  console.log(`Keep-alive: ${SELF_URL}/health каждые 10 минут`);
+}
+
 server.listen(PORT, () => {
-  console.log(`Матрёшка: http://localhost:${PORT}  (данные: ${DB_FILE})`);
+  console.log(`Матрёшка: http://localhost:${PORT}`);
   if (ADMINS.size) console.log(`Администраторы: ${[...ADMINS].join(', ')}`);
   for (const a of ADMINS) if (!db.users[a])
     console.warn(`⚠ Логин администратора «${a}» ещё не зарегистрирован — зарегистрируйте его первым, пока его не занял кто-то другой!`);

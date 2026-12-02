@@ -13,7 +13,7 @@ const URL = `http://localhost:${PORT}/`;
 const PASS = 'correct horse battery';
 const SECRET = 'Секретное сообщение ' + Math.random().toString(36).slice(2);
 
-const srv = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, DATA_DIR: DATA }, stdio: 'inherit' });
+const srv = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, DATA_DIR: DATA, DATABASE_URL: '' }, stdio: 'inherit' });
 const fail = (msg) => { console.error('FAIL:', msg); srv.kill(); process.exit(1); };
 await new Promise((r) => setTimeout(r, 600));
 

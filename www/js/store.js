@@ -1,7 +1,7 @@
 // Локальное хранилище на IndexedDB: ключи, контакты, история.
 // История хранится только на этом устройстве — на сервере её нет.
 
-const DB_NAME = 'kamera';
+const DB_NAME = 'matreshka';
 let dbp = null;
 
 function open() {

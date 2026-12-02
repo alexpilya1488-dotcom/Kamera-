@@ -1,6 +1,6 @@
 {
-  "appId": "com.kamera.messenger",
-  "appName": "Kamera",
+  "appId": "com.matreshka.messenger",
+  "appName": "Матрёшка",
   "webDir": "www",
   "server": {
     "androidScheme": "http",

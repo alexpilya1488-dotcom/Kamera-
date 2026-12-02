@@ -7,7 +7,7 @@
 // экспортировать, они только хранятся в IndexedDB этого устройства.
 //
 // Ключ чата = HKDF-SHA256(ECDH(мой_приватный, его_публичный),
-//                         salt = SHA-256("kamera/v1"), info = "chat|a|b")
+//                         salt = SHA-256("matreshka/v1"), info = "chat|a|b")
 // Сообщение = AES-256-GCM(ключ чата, случайный 96-битный IV,
 //                         AAD = "from|to|id") — подмена отправителя,
 //                         получателя или id ломает расшифровку.
@@ -53,7 +53,7 @@ export async function chatKey(identity, myName, peerName, peerEcdhPub) {
   const hk = await subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
   const [a, b] = [myName, peerName].sort();
   const key = await subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt: await subtle.digest('SHA-256', enc.encode('kamera/v1')), info: enc.encode(`chat|${a}|${b}`) },
+    { name: 'HKDF', hash: 'SHA-256', salt: await subtle.digest('SHA-256', enc.encode('matreshka/v1')), info: enc.encode(`chat|${a}|${b}`) },
     hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   keyCache.set(cacheId, key);
   return key;

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const PORT = 18080 + Math.floor(Math.random() * 1000);
-const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'kamera-'));
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'matreshka-'));
 const URL = `http://localhost:${PORT}/`;
 const SECRET = 'Секретное сообщение ' + Math.random().toString(36).slice(2);
 

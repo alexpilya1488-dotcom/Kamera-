@@ -1,6 +1,6 @@
 {
-  "name": "Kamera — защищённый мессенджер",
-  "short_name": "Kamera",
+  "name": "Матрёшка — защищённый мессенджер",
+  "short_name": "Матрёшка",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

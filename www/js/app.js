@@ -246,7 +246,7 @@ function renderList() {
           c.unread ? h('span', { class: 'ci-unread' }, String(c.unread)) : null)));
   }));
   const total = items.reduce((s, c) => s + (c.unread || 0), 0);
-  document.title = total ? `(${total}) Kamera` : 'Kamera';
+  document.title = total ? `(${total}) Матрёшка` : 'Матрёшка';
 }
 
 function showMain() {

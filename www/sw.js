@@ -1,5 +1,5 @@
 // Офлайн-оболочка: сначала сеть, при её отсутствии — кэш.
-const CACHE = 'kamera-v1';
+const CACHE = 'matreshka-v1';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {

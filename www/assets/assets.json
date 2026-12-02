@@ -1,21 +1,90 @@
 {
-  "_help": "Сюда добавляются ваши картинки. Положите файл в папку avatars/ или backgrounds/ и допишите строку ниже. id — латиница/цифры/_/-.",
+  "_help": "Аватарки: положите файл в avatars/ и допишите строку. cat — раздел (animals, people, special). need — сколько друзей пригласить, чтобы открыть (такой id нужно прописать и в server/core.js → REWARD_AVATARS).",
   "avatars": [
-    { "id": "a_hawk", "name": "Ястреб", "file": "avatars/hawk.webp" },
-    { "id": "a_cat", "name": "Кот", "file": "avatars/cat.webp" },
-    { "id": "a_husky", "name": "Хаски", "file": "avatars/husky.webp" }
+    {
+      "id": "a_hawk",
+      "name": "Ястреб",
+      "file": "avatars/hawk.webp",
+      "cat": "animals"
+    },
+    {
+      "id": "a_cat",
+      "name": "Кот",
+      "file": "avatars/cat.webp",
+      "cat": "animals"
+    },
+    {
+      "id": "a_husky",
+      "name": "Хаски",
+      "file": "avatars/husky.webp",
+      "cat": "animals"
+    },
+    {
+      "id": "a_matreshka",
+      "name": "Матрёшка",
+      "file": "avatars/matreshka.svg",
+      "cat": "special",
+      "need": 3
+    }
   ],
   "backgrounds": [
-    { "id": "sunset", "name": "Закат", "file": "backgrounds/sunset.svg" },
-    { "id": "none", "name": "Без фона" },
-    { "id": "dots", "name": "Точки", "file": "backgrounds/dots.svg", "tile": true },
-    { "id": "waves", "name": "Волны", "file": "backgrounds/waves.svg", "tile": true },
-    { "id": "glow", "name": "Сияние", "file": "backgrounds/glow.svg" }
+    {
+      "id": "sunset",
+      "name": "Закат",
+      "file": "backgrounds/sunset.svg"
+    },
+    {
+      "id": "none",
+      "name": "Без фона"
+    },
+    {
+      "id": "dots",
+      "name": "Точки",
+      "file": "backgrounds/dots.svg",
+      "tile": true
+    },
+    {
+      "id": "waves",
+      "name": "Волны",
+      "file": "backgrounds/waves.svg",
+      "tile": true
+    },
+    {
+      "id": "glow",
+      "name": "Сияние",
+      "file": "backgrounds/glow.svg"
+    }
   ],
   "themes": [
-    { "id": "sunset", "name": "Закат" },
-    { "id": "night", "name": "Ночь" },
-    { "id": "day", "name": "День" },
-    { "id": "neon", "name": "Неон" }
+    {
+      "id": "sunset",
+      "name": "Закат"
+    },
+    {
+      "id": "night",
+      "name": "Ночь"
+    },
+    {
+      "id": "day",
+      "name": "День"
+    },
+    {
+      "id": "neon",
+      "name": "Неон"
+    }
+  ],
+  "avatarCategories": [
+    {
+      "id": "animals",
+      "name": "Животные"
+    },
+    {
+      "id": "people",
+      "name": "Люди"
+    },
+    {
+      "id": "special",
+      "name": "Особые"
+    }
   ]
 }

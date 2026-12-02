@@ -94,6 +94,18 @@ try {
   const erin = await user('erin', { url: link });
   await erin.waitForSelector('#peer-name:text("dave")');
 
+  // 4б. Награда за друзей: carol и erin пришли по ссылке dave — у dave 2 из 3, матрёшка закрыта
+  await openSettings(dave);
+  await dave.waitForSelector('.pick.locked .pick-lock:text("2/3")');
+  if (shots) await dave.screenshot({ path: path.join(shots, 'avatars.png') });
+  await dave.click('.pick.locked');
+  await dave.waitForSelector('#toast:text("пригласите 3")');
+  const frank = await user('frank', { url: link });
+  await frank.waitForSelector('#peer-name:text("dave")');
+  await dave.waitForSelector('.pick:not(.locked) img[src$="matreshka.svg"]');
+  await dave.click('.pick:has(img[src$="matreshka.svg"])');
+  await dave.waitForSelector('.pick.on img[src$="matreshka.svg"]');
+  await closeSettings(dave);
   // 5. Администратор
   const boss = await user('boss');
   await openSettings(boss);

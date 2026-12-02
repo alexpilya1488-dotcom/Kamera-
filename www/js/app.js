@@ -18,6 +18,18 @@ const state = {
 };
 
 // ---------------- утилиты интерфейса ----------------
+const SVGNS = 'http://www.w3.org/2000/svg';
+// иконка из спрайта Lucide в index.html
+function icon(name, cls = '') {
+  const svg = document.createElementNS(SVGNS, 'svg');
+  svg.setAttribute('class', 'ic' + (cls ? ' ' + cls : ''));
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVGNS, 'use');
+  use.setAttribute('href', '#i-' + name);
+  svg.append(use);
+  return svg;
+}
+
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -382,6 +394,7 @@ function updateMe(me) {
   Object.assign(state.me, me);
   kv.set('me', state.me);
   if (avatarChanged) renderMe();
+  if ($('dlg-settings').open && 'referrals' in me) openSettings();
   $('admin-row').hidden = !state.me.admin;
 }
 
@@ -487,7 +500,7 @@ function renderList() {
       av,
       h('span', { class: 'ci-body' },
         h('span', { class: 'ci-top' },
-          h('span', { class: 'ci-name' }, c.name, c.verified ? h('span', { class: 'badge-ok', title: 'Ключи проверены' }, '✓') : null),
+          h('span', { class: 'ci-name' }, c.name, c.verified ? h('span', { class: 'badge-ok', title: 'Ключи проверены' }, icon('shield-check')) : null),
           h('span', { class: 'ci-time' }, c.last ? shortTime(c.lastTs) : '')),
         h('span', { class: 'ci-bottom' },
           h('span', { class: 'ci-last' }, c.last || 'Нет сообщений'),
@@ -540,7 +553,7 @@ async function openChat(name) {
 function renderPeerStatus(c) {
   const pt = presenceText(state.presence.get(c.name));
   const st = $('peer-status');
-  st.textContent = pt || (c.verified ? '🔒 Ключи проверены' : '🔒 Ключи не проверены');
+  st.replaceChildren(...(pt ? [pt] : [icon(c.verified ? 'shield-check' : 'lock'), c.verified ? ' Ключи проверены' : ' Ключи не проверены']));
   st.classList.toggle('online', pt === 'в сети');
   $('verify-btn').classList.toggle('ok', !!c.verified);
   const w = $('key-warning');
@@ -554,9 +567,9 @@ function renderPeerStatus(c) {
 }
 
 function bubble(m) {
-  const status = m.dir === 'out' ? h('span', { class: 'st', 'data-s': m.status }, { sending: '◷', sent: '✓', delivered: '✓✓', failed: '!' }[m.status] || '') : null;
+  const status = m.dir === 'out' ? h('span', { class: 'st', 'data-s': m.status, title: { sending: 'Отправляется', sent: 'Отправлено', delivered: 'Доставлено', failed: 'Не отправлено' }[m.status] || '' }, { sending: icon('clock'), sent: icon('check'), delivered: icon('check-check'), failed: icon('circle-alert') }[m.status] || '') : null;
   return h('div', { class: `msg ${m.dir}` + (m.bad ? ' bad' : ''), id: 'm-' + m.id },
-    h('div', { class: 'text' }, m.text),
+    h('div', { class: 'text' }, m.bad ? icon('triangle-alert', 'warn') : null, m.bad ? ' ' + m.text.replace(/^⚠\s*/, '') : m.text),
     h('div', { class: 'meta' }, timeFmt.format(m.ts), status));
 }
 
@@ -639,8 +652,8 @@ async function onIncoming(p) {
       // возможно, у собеседника новые ключи — перепроверим
       const fresh = await ensureContact(p.from, { fresh: true }).catch(() => c);
       text = fresh.pending
-        ? '⚠ Сообщение зашифровано новым ключом собеседника. Проверьте код безопасности.'
-        : '⚠ Не удалось расшифровать сообщение';
+        ? 'Сообщение зашифровано новым ключом собеседника. Проверьте код безопасности.'
+        : 'Не удалось расшифровать сообщение';
       bad = true;
     }
     const m = { id: p.id, peer: c.name, dir: 'in', text, ts, bad };
@@ -788,7 +801,7 @@ $('scan-btn').addEventListener('click', async () => {
         const inv = code && parseInvite(code.data);
         if (inv) {
           stopScan(); $('dlg-scan').close();
-          try { const c = await contactByInvite(inv.token, inv.fp, true); $('dlg-add').close(); openChat(c.name); if (c.verified) toast('Ключи проверены по QR-коду ✓'); }
+          try { const c = await contactByInvite(inv.token, inv.fp, true); $('dlg-add').close(); openChat(c.name); if (c.verified) toast('Ключи проверены по QR-коду'); }
           catch (e) { toast(e.message); }
           return;
         }
@@ -838,16 +851,31 @@ function openSettings() {
   const ag = $('avatar-grid');
   const own = h('span', { class: 'avatar' });
   renderAvatar(own, state.me.name, '');
-  const opts = [{ id: '', el: own }, ...state.assets.avatars.map((a) => ({ id: a.id, name: a.name, el: h('span', { class: 'avatar' }, h('img', { src: 'assets/' + a.file, alt: '' })) }))];
-  ag.replaceChildren(...opts.map((o) => h('button', {
-    type: 'button', title: o.name || 'Буква ника', class: 'pick' + (o.id === (state.me.avatar || '') ? ' on' : ''),
-    onclick: async () => {
-      try {
-        await state.net.request({ t: 'profile', avatar: o.id });
-        state.me.avatar = o.id; await kv.set('me', state.me); renderMe(); openSettings();
-      } catch (e) { toast(e.message); }
-    },
-  }, o.el)));
+  const refs = state.me.referrals || 0;
+  const pickBtn = (o) => {
+    const locked = o.need && refs < o.need && !state.me.admin;
+    return h('button', {
+      type: 'button', title: o.name || 'Буква ника',
+      class: 'pick' + (o.id === (state.me.avatar || '') ? ' on' : '') + (locked ? ' locked' : ''),
+      onclick: async () => {
+        if (locked) { toast(`«${o.name}» откроется, когда вы пригласите ${o.need} друзей (сейчас ${refs}). Отправьте им свою ссылку: «+» → «Мой QR и ссылка».`); return; }
+        try {
+          await state.net.request({ t: 'profile', avatar: o.id });
+          state.me.avatar = o.id; await kv.set('me', state.me); renderMe(); openSettings();
+        } catch (e) { toast(e.message); }
+      },
+    }, o.el, locked ? h('span', { class: 'pick-lock' }, icon('lock'), ` ${refs}/${o.need}`) : null);
+  };
+  const avEl = (a) => h('span', { class: 'avatar' }, h('img', { src: 'assets/' + a.file, alt: '' }));
+  const cats = state.assets.avatarCategories || [{ id: '', name: '' }];
+  const sections = [h('div', { class: 'pick-grid' }, pickBtn({ id: '', el: own }))];
+  for (const cat of cats) {
+    const list = state.assets.avatars.filter((a) => (a.cat || '') === cat.id || (!cat.id && !a.cat));
+    if (!list.length) continue;
+    sections.push(h('div', { class: 'pick-cat' }, cat.name),
+      h('div', { class: 'pick-grid' }, list.map((a) => pickBtn({ id: a.id, name: a.name, need: a.need, el: avEl(a) }))));
+  }
+  ag.replaceChildren(...sections);
 
   $('bg-grid').replaceChildren(...state.assets.backgrounds.map((b) => {
     const sw = h('span', { class: 'swatch' });

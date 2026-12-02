@@ -25,6 +25,7 @@
     "@capacitor/cli": "8.6.2",
     "@capacitor/core": "8.6.2",
     "jsqr": "^1.4.0",
+    "lucide-static": "^0.460.0",
     "qrcode-generator": "^2.0.4",
     "wrangler": "^4.162.0"
   }

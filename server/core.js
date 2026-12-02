@@ -13,6 +13,9 @@
 
 export const NAME_RE = /^[a-z0-9_]{3,24}$/;
 const AVATAR_RE = /^[a-z0-9_-]{0,40}$/;
+// аватарки-награды: id → сколько друзей нужно пригласить
+export const REWARD_AVATARS = { a_matreshka: 3 };
+const REF_WINDOW = 7 * 24 * 3600e3; // друг засчитывается, если его аккаунту меньше недели
 const B64_RE = /^[A-Za-z0-9+/=]+$/;
 export const MAX_FRAME = 96 * 1024;  // максимальный размер одного WS-кадра
 const MAX_CT = 64 * 1024;            // максимальный размер шифротекста (base64)
@@ -113,6 +116,7 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
     return {
       ...publicUser(name), discoverable: u.discoverable !== false, showLastSeen: u.showLastSeen !== false,
       invite: ensureInvite(name), admin: isAdmin(name), muted: !!u.muted,
+      referrals: (u.referrals || []).length,
     };
   };
   const byInvite = (token) => {
@@ -130,6 +134,19 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
       if (!u.allow.includes(y)) { u.allow.push(y); if (u.allow.length > 5000) u.allow.shift(); touch(x); }
     }
   }
+  // Приглашённый друг: новый аккаунт впервые открыл чужую ссылку-приглашение.
+  // Каждого засчитываем только одному пригласившему.
+  function countReferral(friend, inviter) {
+    const f = db.users[friend], inv = db.users[inviter];
+    if (!f || !inv || friend === inviter || f.invitedBy) return;
+    if (Date.now() - (f.created || 0) > REF_WINDOW) return;
+    f.invitedBy = inviter; touch(friend);
+    inv.referrals ||= [];
+    if (!inv.referrals.includes(friend)) inv.referrals.push(friend);
+    touch(inviter);
+    for (const x of conns()) if (x.data.user === inviter) x.send(JSON.stringify({ t: 'me', me: selfUser(inviter) }));
+  }
+
   const canSee = (viewer, target) => {
     const u = db.users[target];
     if (!u || u.banned) return false;
@@ -261,6 +278,7 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
             name = byInvite(m.invite);
             if (!name || db.users[name].banned) return fail('nouser', 'Приглашение недействительно');
             allow(meName, name);
+            countReferral(meName, name);
           } else if (!canSee(meName, name)) return fail('nouser', 'Пользователь не найден');
           return reply({ t: 'user', user: publicUser(name) });
         }
@@ -285,6 +303,9 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
         case 'profile': {
           if (m.avatar !== undefined) {
             if (!AVATAR_RE.test(m.avatar || '')) return fail('avatar', 'Некорректная аватарка');
+            const need = REWARD_AVATARS[m.avatar];
+            if (need && !isAdmin(meName) && (me.referrals || []).length < need)
+              return fail('locked', `Эта аватарка откроется, когда вы пригласите ${need} друзей`);
             me.avatar = m.avatar || '';
           }
           if (typeof m.discoverable === 'boolean') me.discoverable = m.discoverable;
@@ -343,7 +364,7 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
               name, avatar: u.avatar || '', created: u.created, lastSeen: u.lastSeen || 0,
               online: onlineNow.has(name), banned: !!u.banned, banReason: u.banReason || '', muted: !!u.muted,
               admin: isAdmin(name), sent: u.sent || 0, queued: (db.queue[name] || []).length,
-              discoverable: u.discoverable !== false,
+              discoverable: u.discoverable !== false, referrals: (u.referrals || []).length, invitedBy: u.invitedBy || '',
             }));
           const stats = {
             users: Object.keys(db.users).length, online: onlineNow.size,

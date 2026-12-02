@@ -7,7 +7,7 @@ const ICONS = [
   'plus', 'chevron-left', 'shield', 'shield-check', 'shield-alert', 'send-horizontal', 'lock', 'lock-keyhole',
   'delete', 'scan-line', 'qr-code', 'check', 'check-check', 'clock', 'circle-alert', 'triangle-alert',
   'copy', 'share-2', 'settings', 'user', 'image', 'palette', 'server', 'eye-off', 'link', 'key-round',
-  'log-out', 'search', 'x', 'users', 'gift', 'sparkles', 'cat', 'smile',
+  'log-out', 'search', 'x', 'users', 'gift', 'sparkles', 'cat', 'smile', 'download',
 ];
 const dir = 'node_modules/lucide-static/icons';
 const syms = ICONS.map((n) => {

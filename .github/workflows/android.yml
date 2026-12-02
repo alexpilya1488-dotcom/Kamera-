@@ -6,6 +6,9 @@ on:
     paths: ['www/**', 'android-res/**', 'capacitor.config.json', 'package.json', 'package-lock.json', '.github/workflows/android.yml']
   workflow_dispatch:
 
+permissions:
+  contents: write   # чтобы выложить APK в релиз «android»
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -32,15 +35,50 @@ jobs:
           sed -i 's/<application\b/<application android:usesCleartextTraffic="true"/' android/app/src/main/AndroidManifest.xml
           # камера — для сканирования QR-кодов
           sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
+          # номер версии растёт с каждой сборкой — телефон видит обновление
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
           # иконки и заставка «Матрёшки»
           cp -r android-res/. android/app/src/main/res/
           npx cap sync android
 
-      - name: Build debug APK
+      - name: Build APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Sign APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          IN=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$BT/zipalign" -f -p 4 "$IN" aligned.apk
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.jks
+            "$BT/apksigner" sign --ks release.jks --ks-key-alias matreshka --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --out matreshka.apk aligned.apk
+            rm release.jks
+          else
+            echo "::warning::Нет секрета ANDROID_KEYSTORE — APK подписан временным ключом, обновления поверх не встанут"
+            keytool -genkeypair -keystore tmp.jks -storepass android -keypass android -alias tmp -keyalg RSA -validity 365 -dname CN=tmp
+            "$BT/apksigner" sign --ks tmp.jks --ks-key-alias tmp --ks-pass pass:android --out matreshka.apk aligned.apk
+          fi
+          "$BT/apksigner" verify --print-certs matreshka.apk | head -3
 
       - uses: actions/upload-artifact@v4
         with:
-          name: matreshka-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: matreshka-apk
+          path: matreshka.apk
+
+      # постоянная ссылка: https://github.com/<репозиторий>/releases/download/android/matreshka.apk
+      - name: Publish to release
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Версия 1.0.${{ github.run_number }}. Скачайте matreshka.apk и установите на Android."
+          if gh release view android >/dev/null 2>&1; then
+            gh release edit android --title "Матрёшка для Android" --notes "$NOTES"
+          else
+            gh release create android --title "Матрёшка для Android" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
+          gh release upload android matreshka.apk --clobber

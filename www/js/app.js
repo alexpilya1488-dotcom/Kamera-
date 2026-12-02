@@ -4,6 +4,7 @@ import { Net } from './net.js';
 
 const $ = (id) => document.getElementById(id);
 const isNative = !!window.Capacitor?.isNativePlatform?.();
+if (isNative) document.documentElement.classList.add('native');
 
 const state = {
   me: null,          // { name, ecdh, sign, avatar }

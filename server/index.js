@@ -24,13 +24,14 @@ const ADMINS = new Set(String(process.env.ADMINS ?? 'haski').toLowerCase().split
 // ---------- хранилище: весь db одним JSON (файл или строка в Postgres) ----------
 const DATABASE_URL = process.env.DATABASE_URL || '';
 let pool = null;
-let db = { users: {}, queue: {}, groups: {}, meta: {} };
+let db = { users: {}, queue: {}, groups: {}, blobs: {}, meta: {} };
 if (DATABASE_URL) {
   const { default: pg } = await import('pg');
   pool = new pg.Pool({ connectionString: DATABASE_URL, max: 3, idleTimeoutMillis: 30e3 });
   pool.on('error', (e) => console.error('Postgres:', e.message));
   await pool.query(`create table if not exists matreshka_state (
     id int primary key, data jsonb not null, updated_at timestamptz not null default now())`);
+  await pool.query('create table if not exists matreshka_blobs (k text primary key, v text not null)');
   const r = await pool.query('select data from matreshka_state where id = 1');
   if (r.rows[0]) db = r.rows[0].data;
   console.log(`Хранилище: Postgres (${Object.keys(db.users || {}).length} пользователей)`);
@@ -58,7 +59,25 @@ function flush() {
   return saving;
 }
 function save() { dirty = true; if (!saveTimer) saveTimer = setTimeout(flush, pool ? 800 : 200); }
-const store = { user: save, queueAdd: save, queueDel: save, group: save, meta: save };
+// файлы и фото — отдельно от основного состояния (Postgres-таблица или папка blobs/)
+const BLOB_DIR = path.join(DATA_DIR, 'blobs');
+const blobFile = (k) => path.join(BLOB_DIR, k.replace(/[^A-Za-z0-9_-]/g, '_'));
+const store = {
+  user: save, queueAdd: save, queueDel: save, group: save, meta: save, blobMeta: save,
+  async blobPut(k, v) {
+    if (pool) return pool.query('insert into matreshka_blobs (k, v) values ($1, $2) on conflict (k) do update set v = excluded.v', [k, v]);
+    await fs.promises.mkdir(BLOB_DIR, { recursive: true });
+    await fs.promises.writeFile(blobFile(k), v);
+  },
+  async blobGet(k) {
+    if (pool) return (await pool.query('select v from matreshka_blobs where k = $1', [k])).rows[0]?.v;
+    return fs.promises.readFile(blobFile(k), 'utf8').catch(() => undefined);
+  },
+  blobDel(ks) {
+    if (pool) return pool.query('delete from matreshka_blobs where k = any($1)', [ks]).catch(() => {});
+    for (const k of ks) fs.promises.unlink(blobFile(k)).catch(() => {});
+  },
+};
 
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => {
   if (dirty || saveTimer) await flush();

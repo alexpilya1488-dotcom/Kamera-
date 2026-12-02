@@ -7,13 +7,17 @@ let dbp = null;
 function open() {
   if (dbp) return dbp;
   dbp = new Promise((resolve, reject) => {
-    const r = indexedDB.open(DB_NAME, 1);
-    r.onupgradeneeded = () => {
+    const r = indexedDB.open(DB_NAME, 2);
+    r.onupgradeneeded = (e) => {
       const db = r.result;
-      db.createObjectStore('kv');
-      db.createObjectStore('contacts', { keyPath: 'name' });
-      const m = db.createObjectStore('messages', { keyPath: 'id' });
-      m.createIndex('peer_ts', ['peer', 'ts']);
+      if (e.oldVersion < 1) {
+        db.createObjectStore('kv');
+        db.createObjectStore('contacts', { keyPath: 'name' });
+        const m = db.createObjectStore('messages', { keyPath: 'id' });
+        m.createIndex('peer_ts', ['peer', 'ts']);
+      }
+      // расшифрованные файлы (фото, голосовые) — чтобы не скачивать заново
+      if (e.oldVersion < 2) db.createObjectStore('files');
     };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
@@ -56,6 +60,12 @@ export const messages = {
     const keys = await req(s.index('peer_ts').getAllKeys(IDBKeyRange.bound([peer, 0], [peer, Infinity])));
     keys.forEach((k) => s.delete(k));
   }),
+};
+
+export const files = {
+  get: (id) => tx('files', 'readonly', (s) => req(s.get(id))),
+  put: (id, blob) => tx('files', 'readwrite', (s) => { s.put(blob, id); }),
+  del: (ids) => tx('files', 'readwrite', (s) => { ids.forEach((id) => s.delete(id)); }),
 };
 
 export async function wipeAll() {

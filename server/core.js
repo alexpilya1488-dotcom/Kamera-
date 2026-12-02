@@ -6,7 +6,9 @@
 //
 // Ядро не знает, где оно запущено. Ему передают:
 //   db         — состояние { users, queue, groups, meta } (уже загруженное из хранилища);
-//   store      — куда сохранять изменения: user(name), queueAdd(pkt), queueDel(pkts), group(id), meta();
+//   store      — куда сохранять изменения: user(name), queueAdd(pkt), queueDel(pkts), group(id), meta(),
+//                blobMeta(id), а также хранилище больших данных (файлы, фото):
+//                blobPut(key, str), blobGet(key) → Promise<str|undefined>, blobDel(keys).
 //   transport  — all(): список соединений; у соединения: data (объект состояния),
 //                persist() (сохранить data), send(string), close().
 //   admins     — Set логинов администраторов.
@@ -35,6 +37,15 @@ const MAX_POSTS = 300;               // постов открытого кана
 const MAX_POST_LEN = 4000;
 const MAX_GROUPS_PER_USER = 300;
 const GID_RE = /^[A-Za-z0-9_-]{8,24}$/;
+// Файлы шифруются на устройстве случайным ключом и загружаются кусками; ключ
+// уходит получателям внутри зашифрованного сообщения — сервер хранит шифротекст.
+export const CHUNK = 64 * 1024;      // байт открытого текста в куске
+const MAX_FILE = 25 * 1024 * 1024;
+const MAX_CHUNKS = Math.ceil(MAX_FILE / CHUNK) + 1;
+const BLOB_TTL = 30 * 24 * 3600e3;   // файлы хранятся 30 дней
+const USER_QUOTA = 500 * 1024 * 1024; // активных файлов на пользователя
+const MAX_PHOTO = 64 * 1024;         // аватарка (сжатая на устройстве)
+const BLOB_ID_RE = /^[A-Za-z0-9_-]{16,32}$/;
 export const DEFAULT_ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 
 const subtle = globalThis.crypto.subtle;
@@ -50,6 +61,16 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const rand = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n));
 const randUrl = (n) => b64(rand(n)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const isB64 = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max && B64_RE.test(v);
+
+function isImage(b64s) {
+  try {
+    const h = atob(b64s.slice(0, 24));
+    const c = (i) => h.charCodeAt(i);
+    return (c(0) === 0xff && c(1) === 0xd8 && c(2) === 0xff)
+      || (c(0) === 0x89 && h.slice(1, 4) === 'PNG')
+      || (h.slice(0, 4) === 'RIFF' && h.slice(8, 12) === 'WEBP');
+  } catch { return false; }
+}
 
 function sameBytes(a, b) {
   if (a.length !== b.length) return false;
@@ -85,7 +106,7 @@ async function hashAuth(authB64, saltB64) {
 }
 
 export function createHub({ db, store, transport, admins = new Set(), log = console, iceServers = DEFAULT_ICE }) {
-  db.users ||= {}; db.queue ||= {}; db.meta ||= {}; db.groups ||= {};
+  db.users ||= {}; db.queue ||= {}; db.meta ||= {}; db.groups ||= {}; db.blobs ||= {};
   if (!db.meta.secret) { db.meta.secret = b64(rand(32)); store.meta(); }
 
   const isAdmin = (name) => admins.has(name);
@@ -129,7 +150,7 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
     return {
       ...publicUser(name), discoverable: u.discoverable !== false, showLastSeen: u.showLastSeen !== false,
       invite: ensureInvite(name), admin: isAdmin(name), muted: !!u.muted,
-      referrals: (u.referrals || []).length,
+      referrals: (u.referrals || []).length, photo: u.photo || 0,
     };
   };
   const byInvite = (token) => {
@@ -181,7 +202,7 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
     const v = {
       id: g.id, kind: g.kind, title: g.title, about: g.about, open: g.open, owner: g.owner,
       admins: g.admins, count: g.members.length, member, role: g.owner === viewer ? 'owner' : admin ? 'admin' : member ? 'member' : '',
-      created: g.created,
+      created: g.created, photo: g.photo || 0,
     };
     // список участников: в группе — всем участникам, в канале — только админам
     if (member && (g.kind === 'group' || admin)) v.members = g.members;
@@ -269,8 +290,10 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
     // простой лимит: 60 запросов за 10 секунд на соединение
     const now = Date.now();
     let r = rate.get(c);
-    if (!r || now - r.at > 10e3) { r = { n: 0, at: now }; rate.set(c, r); }
-    if (++r.n > 60) return send(c, { t: 'error', code: 'rate', msg: 'Слишком часто' });
+    if (!r || now - r.at > 10e3) { r = { n: 0, b: 0, at: now }; rate.set(c, r); }
+    // куски файлов — отдельный, более щедрый лимит
+    const isBlob = typeof raw === 'string' && (raw.startsWith('{"t":"blob.put"') || raw.startsWith('{"t":"blob.get"'));
+    if (isBlob ? ++r.b > 600 : ++r.n > 60) return send(c, { t: 'error', code: 'rate', msg: 'Слишком часто', rid: (raw.match(/"rid":(\d+)/) || [])[1] * 1 || undefined });
     if (typeof raw !== 'string' || raw.length > MAX_FRAME) return;
 
     let m;
@@ -368,6 +391,7 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
         case 'profile': {
           if (m.avatar !== undefined) {
             if (!AVATAR_RE.test(m.avatar || '')) return fail('avatar', 'Некорректная аватарка');
+            if ((m.avatar || '').startsWith('ph-') && m.avatar !== 'ph-' + me.photo) return fail('avatar', 'Сначала загрузите фото');
             const need = REWARD_AVATARS[m.avatar];
             if (need && !isAdmin(meName) && (me.referrals || []).length < need)
               return fail('locked', `Эта аватарка откроется, когда вы пригласите ${need} друзей`);
@@ -560,10 +584,12 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
           if (me.muted) return fail('muted', 'Администратор запретил вам отправлять сообщения');
           if (typeof m.mid !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(m.mid)) return fail('id', 'id');
           const text = String(m.text || '').slice(0, MAX_POST_LEN);
-          if (!text.trim()) return fail('text', 'Пустой пост');
+          const att = typeof m.att === 'string' && m.att.length <= 12000 ? m.att : '';
+          if (!text.trim() && !att) return fail('text', 'Пустой пост');
           g.posts ||= [];
           if (!g.posts.some((p) => p.id === m.mid)) {
             const post = { id: m.mid, from: meName, text, ts: now };
+            if (att) post.att = att;
             g.posts.push(post);
             if (g.posts.length > MAX_POSTS) g.posts.splice(0, g.posts.length - MAX_POSTS);
             touchGroup(g.id);
@@ -578,6 +604,78 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
           if (!g || g.kind !== 'channel' || !g.open) return fail('nogroup', 'Канал не найден');
           const after = Number(m.after) || 0;
           return reply({ t: 'posts', posts: (g.posts || []).filter((p) => p.ts > after).slice(-100) });
+        }
+
+        // ---------- аватарки-фото (публичные, как ник) ----------
+        case 'photo.set': {
+          // target: 'me' или id группы/канала (для админов)
+          const data = m.data;
+          if (!isB64(data, Math.ceil(MAX_PHOTO / 3) * 4 + 4) || !isImage(data)) return fail('photo', 'Фото должно быть JPEG, PNG или WebP до 64 КБ');
+          const ver = now;
+          if (m.target === 'me') {
+            await store.blobPut('ph:u:' + meName, data);
+            me.photo = ver; me.avatar = 'ph-' + ver; touch(meName);
+            return reply({ t: 'me', me: selfUser(meName) });
+          }
+          const g = findGroup({ id: m.target });
+          if (!g || !isGAdmin(g, meName)) return fail('forbidden', 'Менять фото могут только админы');
+          await store.blobPut('ph:g:' + g.id, data);
+          g.photo = ver; touchGroup(g.id); notifyGroup(g);
+          return reply({ t: 'group', group: groupView(g, meName) });
+        }
+        case 'photo.del': {
+          if (m.target === 'me') {
+            if (me.photo) { store.blobDel(['ph:u:' + meName]); delete me.photo; if (me.avatar?.startsWith('ph-')) me.avatar = ''; touch(meName); }
+            return reply({ t: 'me', me: selfUser(meName) });
+          }
+          const g = findGroup({ id: m.target });
+          if (!g || !isGAdmin(g, meName)) return fail('forbidden', 'Нет прав');
+          if (g.photo) { store.blobDel(['ph:g:' + g.id]); delete g.photo; touchGroup(g.id); notifyGroup(g); }
+          return reply({ t: 'group', group: groupView(g, meName) });
+        }
+        case 'photo.get': {
+          const key = String(m.key || '');
+          let ok = false;
+          if (key.startsWith('u:')) ok = canSee(meName, key.slice(2)) && !!db.users[key.slice(2)]?.photo;
+          else if (key.startsWith('g:')) { const g = db.groups[key.slice(2)]; ok = !!g?.photo && (g.open || g.members.includes(meName)); }
+          if (!ok) return fail('nophoto', 'Фото нет');
+          const data = await store.blobGet('ph:' + key);
+          if (!data) return fail('nophoto', 'Фото нет');
+          return reply({ t: 'photo', data });
+        }
+
+        // ---------- зашифрованные файлы ----------
+        case 'blob.new': {
+          const size = Number(m.size), n = Number(m.n);
+          if (!Number.isInteger(size) || size <= 0 || size > MAX_FILE) return fail('size', 'Файл больше 25 МБ');
+          if (!Number.isInteger(n) || n < 1 || n > MAX_CHUNKS || n !== Math.max(1, Math.ceil(size / CHUNK))) return fail('n', 'n');
+          if (me.muted) return fail('muted', 'Администратор запретил вам отправлять сообщения');
+          const used = Object.values(db.blobs).filter((b) => b.owner === meName).reduce((a, b) => a + b.size, 0);
+          if (used + size > USER_QUOTA) return fail('quota', 'Слишком много файлов за последние 30 дней');
+          const id = randUrl(18);
+          db.blobs[id] = { owner: meName, size, n, created: now, got: 0 };
+          store.blobMeta(id);
+          return reply({ t: 'blob', id });
+        }
+        case 'blob.put': {
+          const b = BLOB_ID_RE.test(m.id || '') && db.blobs[m.id];
+          if (!b || b.owner !== meName) return fail('noblob', 'Файл не найден');
+          const i = Number(m.i);
+          if (!Number.isInteger(i) || i < 0 || i >= b.n) return fail('i', 'i');
+          if (!isB64(m.data, Math.ceil((CHUNK + 64) / 3) * 4)) return fail('data', 'data');
+          await store.blobPut(`b:${m.id}:${i}`, m.data);
+          b.got = Math.max(b.got, i + 1);
+          if (b.got === b.n || i === 0) store.blobMeta(m.id);
+          return reply({ t: 'ok' });
+        }
+        case 'blob.get': {
+          // id — 144 случайных бита: знает его только тот, кому прислали сообщение
+          const b = BLOB_ID_RE.test(m.id || '') && db.blobs[m.id];
+          const i = Number(m.i);
+          if (!b || !Number.isInteger(i) || i < 0 || i >= b.n) return fail('noblob', 'Файл больше недоступен');
+          const data = await store.blobGet(`b:${m.id}:${i}`);
+          if (!data) return fail('noblob', 'Файл больше недоступен');
+          return reply({ t: 'chunk', data });
         }
 
         // ---------- звонки ----------
@@ -616,6 +714,7 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
             banned: Object.values(db.users).filter((u) => u.banned).length,
             queued: Object.values(db.queue).reduce((s, x) => s + x.length, 0),
             groups: Object.keys(db.groups).length,
+            files: Object.keys(db.blobs).length,
           };
           return reply({ t: 'admin.users', users, stats, total: all.length });
         }
@@ -646,6 +745,13 @@ export function createHub({ db, store, transport, admins = new Set(), log = cons
   // удаляем недоставленное старше 30 дней
   function prune() {
     const now = Date.now();
+    for (const [id, b] of Object.entries(db.blobs)) {
+      // недогруженные — через сутки, остальные — через 30 дней
+      if (now - b.created < (b.got < b.n ? 864e5 : BLOB_TTL)) continue;
+      store.blobDel(Array.from({ length: b.n }, (_, i) => `b:${id}:${i}`));
+      delete db.blobs[id];
+      store.blobMeta(id);
+    }
     for (const [name, q] of Object.entries(db.queue)) {
       const old = q.filter((x) => now - x.rts >= QUEUE_TTL);
       if (!old.length) continue;

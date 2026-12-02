@@ -22,17 +22,20 @@ export class Hub extends DurableObject {
       const db = { users: {}, queue: {}, groups: {}, meta: (await ctx.storage.get('meta')) || {} };
       for (const [k, u] of await ctx.storage.list({ prefix: 'u:' })) db.users[k.slice(2)] = u;
       for (const [k, g] of await ctx.storage.list({ prefix: 'g:' })) db.groups[k.slice(2)] = g;
+      db.blobs = {};
+      for (const [k, b] of await ctx.storage.list({ prefix: 'bm:' })) db.blobs[k.slice(3)] = b;
       for (const p of (await ctx.storage.list({ prefix: 'q:' })).values()) (db.queue[p.to] ||= []).push(p);
       for (const q of Object.values(db.queue)) q.sort((a, b) => a.rts - b.rts);
       this.db = db;
 
       // Изменённых пользователей пишем один раз за «такт» (меньше операций записи).
-      // Ключи: u:<логин> — пользователь, g:<id> — группа/канал.
+      // Ключи: u:<логин> — пользователь, g:<id> — группа/канал, bm:<id> — описание файла;
+      // b:<id>:<n> — куски зашифрованных файлов и ph:… — фото (их не держим в памяти).
       const dirty = new Set();
       const flush = () => {
         const batch = {}, gone = [];
         for (const k of dirty) {
-          const v = k.startsWith('u:') ? db.users[k.slice(2)] : db.groups[k.slice(2)];
+          const v = k.startsWith('u:') ? db.users[k.slice(2)] : k.startsWith('bm:') ? db.blobs[k.slice(3)] : db.groups[k.slice(2)];
           if (v) batch[k] = v; else gone.push(k);
         }
         dirty.clear();
@@ -45,6 +48,10 @@ export class Hub extends DurableObject {
       const store = {
         user: (n) => mark('u:' + n),
         group: (id) => mark('g:' + id),
+        blobMeta: (id) => mark('bm:' + id),
+        blobPut: (k, v) => ctx.storage.put(k, v),
+        blobGet: (k) => ctx.storage.get(k),
+        blobDel: (ks) => { for (let i = 0; i < ks.length; i += 128) ctx.storage.delete(ks.slice(i, i + 128)); },
         queueAdd: (p) => ctx.storage.put(qkey(p), p),
         queueDel: (ps) => { const k = ps.map(qkey); for (let i = 0; i < k.length; i += 128) ctx.storage.delete(k.slice(i, i + 128)); },
         meta: () => ctx.storage.put('meta', db.meta),

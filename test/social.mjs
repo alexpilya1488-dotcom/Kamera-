@@ -1,20 +1,17 @@
 // Тест: поиск, приватность, ссылки-приглашения, статус «в сети», администрирование.
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { startServer } from './server.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const PORT = 19080 + Math.floor(Math.random() * 800);
-const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'matreshka-'));
-const URL = `http://localhost:${PORT}/`;
 const PASS = 'correct horse battery';
 const shots = process.env.SHOTS;
 
-const srv = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, DATA_DIR: DATA, ADMINS: 'boss', DATABASE_URL: '' }, stdio: 'inherit' });
-const fail = (msg) => { console.error('FAIL:', msg); srv.kill(); process.exit(1); };
-await new Promise((r) => setTimeout(r, 600));
+const srv = await startServer({ admins: 'boss' });
+const URL = srv.url;
+const fail = async (msg) => { console.error('FAIL:', msg); await srv.stop(); process.exit(1); };
 const browser = await chromium.launch();
 
 async function user(name, { vp = { width: 1100, height: 720 }, url = URL } = {}) {
@@ -139,7 +136,7 @@ try {
 
   // На сервере нет паролей и текста сообщений
   await new Promise((r2) => setTimeout(r2, 400));
-  const db = fs.readFileSync(path.join(DATA, 'db.json'), 'utf8');
+  const db = srv.dump().toString('utf8');
   for (const s of [PASS, 'Привет по ссылке', 'не должно уйти']) if (db.includes(s)) fail('на сервере открытые данные: ' + s);
 
   console.log('OK: поиск, статус в сети, скрытие из поиска и времени, приглашения, админ: запрет писать, блокировка, возврат доступа');
@@ -147,6 +144,6 @@ try {
   fail(e.stack || e.message);
 } finally {
   await browser.close();
-  srv.kill();
-  fs.rmSync(DATA, { recursive: true, force: true });
+  await srv.stop();
+  process.exit(process.exitCode || 0);
 }

@@ -6,7 +6,10 @@
   "type": "module",
   "scripts": {
     "start": "node server/index.js",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
     "test": "node test/e2e.mjs && node test/social.mjs",
+    "test:worker": "TARGET=worker node test/e2e.mjs && TARGET=worker node test/social.mjs",
     "android:add": "cap add android",
     "android:sync": "cap sync android"
   },
@@ -22,6 +25,7 @@
     "@capacitor/cli": "8.6.2",
     "@capacitor/core": "8.6.2",
     "jsqr": "^1.4.0",
-    "qrcode-generator": "^2.0.4"
+    "qrcode-generator": "^2.0.4",
+    "wrangler": "^4.162.0"
   }
 }

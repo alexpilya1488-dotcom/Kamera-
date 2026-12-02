@@ -1,0 +1,22 @@
+# Cloudflare Workers: сайт + сервер «Матрёшки». Деплой: npx wrangler deploy
+name = "matreshka"
+main = "worker/index.js"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./www"
+binding = "ASSETS"
+
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "Hub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Hub"]
+
+[vars]
+ADMINS = "haski"
+
+[observability]
+enabled = true

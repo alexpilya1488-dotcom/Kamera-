@@ -1,21 +1,18 @@
 // Сквозной тест: два пользователя в разных браузерах переписываются,
 // а на сервере не должно оказаться ни одного байта открытого текста.
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { startServer } from './server.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-const PORT = 18080 + Math.floor(Math.random() * 1000);
-const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'matreshka-'));
-const URL = `http://localhost:${PORT}/`;
 const PASS = 'correct horse battery';
 const SECRET = 'Секретное сообщение ' + Math.random().toString(36).slice(2);
 
-const srv = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT, DATA_DIR: DATA, DATABASE_URL: '' }, stdio: 'inherit' });
-const fail = (msg) => { console.error('FAIL:', msg); srv.kill(); process.exit(1); };
-await new Promise((r) => setTimeout(r, 600));
+const srv = await startServer();
+const URL = srv.url;
+const fail = async (msg) => { console.error('FAIL:', msg); await srv.stop(); process.exit(1); };
 
 const browser = await chromium.launch();
 const shots = process.env.SHOTS;
@@ -125,7 +122,7 @@ try {
 
   // Проверка сервера: открытого текста нет
   await new Promise((r) => setTimeout(r, 400));
-  const dbText = fs.readFileSync(path.join(DATA, 'db.json'), 'utf8');
+  const dbText = srv.dump().toString('latin1') + srv.dump().toString('utf8');
   for (const s of [SECRET, 'Привет', 'Пока тебя', 'второе устройство', PASS]) if (dbText.includes(s)) fail('открытый текст на сервере: ' + s);
 
   console.log('OK: регистрация по паролю, вход со второго устройства, пин-код, шифрованная переписка, доставка, офлайн-очередь, коды безопасности');
@@ -133,6 +130,6 @@ try {
   fail(e.stack || e.message);
 } finally {
   await browser.close();
-  srv.kill();
-  fs.rmSync(DATA, { recursive: true, force: true });
+  await srv.stop();
+  process.exit(process.exitCode || 0);
 }

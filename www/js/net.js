@@ -15,9 +15,16 @@ export class Net extends EventTarget {
     this.closed = false;
     const ws = new WebSocket(this.url);
     this.ws = ws;
-    ws.onopen = () => { this.backoff = 500; this.emit('open'); };
+    ws.onopen = () => {
+      this.backoff = 500;
+      // пинг раз в 30 с: мобильные сети и прокси не рвут «тихое» соединение
+      clearInterval(this.hb);
+      this.hb = setInterval(() => { if (ws.readyState === 1) ws.send('{"t":"ping"}'); }, 30000);
+      this.emit('open');
+    };
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.t === 'pong' && !m.rid) return;
       if (m.rid && this.pending.has(m.rid)) {
         const { resolve, reject, timer } = this.pending.get(m.rid);
         clearTimeout(timer);
@@ -28,6 +35,7 @@ export class Net extends EventTarget {
       this.emit(m.t, m);
     };
     ws.onclose = () => {
+      clearInterval(this.hb);
       for (const { reject, timer } of this.pending.values()) { clearTimeout(timer); reject(new Error('Нет соединения')); }
       this.pending.clear();
       this.emit('close');

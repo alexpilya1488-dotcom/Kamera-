@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="color-scheme" content="dark light">
+  <title>Kamera</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icons/icon.svg">
+  <link rel="stylesheet" href="css/theme.css">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Экран регистрации -->
+  <section id="setup" class="screen" hidden>
+    <div class="setup-card">
+      <img class="setup-logo" src="assets/icons/icon.svg" alt="">
+      <h1>Kamera</h1>
+      <p class="muted">Мессенджер со сквозным шифрованием. Ключи создаются на этом устройстве и никогда его не покидают.</p>
+      <form id="setup-form" autocomplete="off">
+        <label>Ник
+          <input id="setup-name" required minlength="3" maxlength="24" pattern="[a-zA-Z0-9_]{3,24}" placeholder="например, alex_88" autocapitalize="none" spellcheck="false">
+        </label>
+        <label id="setup-server-row">Адрес сервера
+          <input id="setup-server" placeholder="https://ваш-сервер.ru" autocapitalize="none" spellcheck="false" inputmode="url">
+        </label>
+        <button class="btn primary" type="submit">Создать аккаунт</button>
+        <p id="setup-error" class="error" role="alert"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- Основной экран -->
+  <section id="main" class="screen" hidden>
+    <aside id="sidebar">
+      <header class="bar">
+        <button id="me-btn" class="me" title="Настройки">
+          <span id="me-avatar" class="avatar sm"></span>
+          <span id="me-name" class="me-name"></span>
+        </button>
+        <span id="conn" class="conn" title="Соединение"></span>
+        <button id="add-btn" class="icon-btn" title="Новый чат" aria-label="Новый чат">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </header>
+      <div id="chat-list" class="chat-list"></div>
+      <div id="chat-empty" class="list-empty muted" hidden>
+        Пока нет чатов.<br>Нажмите «+» и введите ник собеседника.
+      </div>
+    </aside>
+
+    <main id="chat" class="chat">
+      <div id="chat-placeholder" class="chat-placeholder muted">
+        <svg viewBox="0 0 24 24" class="lock-big"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        <p>Выберите чат. Все сообщения шифруются на вашем устройстве.</p>
+      </div>
+      <div id="chat-view" class="chat-view" hidden>
+        <header class="bar">
+          <button id="back-btn" class="icon-btn back" aria-label="Назад">
+            <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+          </button>
+          <span id="peer-avatar" class="avatar sm"></span>
+          <div class="peer-meta">
+            <div id="peer-name" class="peer-name"></div>
+            <div id="peer-status" class="peer-status"></div>
+          </div>
+          <button id="verify-btn" class="icon-btn" title="Проверить ключи" aria-label="Проверить ключи">
+            <svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path id="verify-check" d="M9 12l2 2 4-4"/></svg>
+          </button>
+        </header>
+        <div id="key-warning" class="key-warning" hidden></div>
+        <div id="messages" class="messages"></div>
+        <form id="composer" class="composer" autocomplete="off">
+          <textarea id="input" rows="1" placeholder="Сообщение" maxlength="8000"></textarea>
+          <button class="send" type="submit" aria-label="Отправить">
+            <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg>
+          </button>
+        </form>
+      </div>
+    </main>
+  </section>
+
+  <!-- Модальные окна -->
+  <dialog id="dlg-add" class="dlg">
+    <form method="dialog" id="add-form">
+      <h2>Новый чат</h2>
+      <label>Ник собеседника
+        <input id="add-name" required autocapitalize="none" spellcheck="false" placeholder="ник">
+      </label>
+      <p id="add-error" class="error"></p>
+      <div class="row end">
+        <button class="btn" value="cancel" formnovalidate>Отмена</button>
+        <button class="btn primary" id="add-ok" value="ok">Начать</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-verify" class="dlg">
+    <form method="dialog">
+      <h2>Код безопасности</h2>
+      <p class="muted">Сравните эти цифры с собеседником лично или по звонку. Если они совпадают — переписку никто не перехватывает.</p>
+      <div id="safety" class="safety"></div>
+      <div class="row end">
+        <button class="btn" value="cancel">Закрыть</button>
+        <button class="btn primary" id="verify-ok" value="ok">Цифры совпали</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-settings" class="dlg wide">
+    <form method="dialog">
+      <h2>Настройки</h2>
+      <h3>Аватарка</h3>
+      <div id="avatar-grid" class="pick-grid"></div>
+      <h3>Фон чата</h3>
+      <div id="bg-grid" class="pick-grid bg"></div>
+      <h3>Тема</h3>
+      <div id="theme-row" class="row wrap"></div>
+      <h3>Сервер</h3>
+      <p id="server-url" class="mono muted"></p>
+      <h3>Аккаунт</h3>
+      <p class="muted small">Ключи хранятся только на этом устройстве. Если очистить данные приложения — аккаунт будет потерян.</p>
+      <div class="row wrap">
+        <button class="btn danger" id="wipe-btn" value="cancel" type="button">Удалить аккаунт с устройства</button>
+      </div>
+      <div class="row end">
+        <button class="btn primary" value="ok">Готово</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

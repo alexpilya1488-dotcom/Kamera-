@@ -1,0 +1,65 @@
+/* ==========================================================
+   ТЕМЫ. Здесь только цвета — меняйте под свои фоны и аватарки.
+   Тема выбирается в настройках (data-theme на <html>).
+   ========================================================== */
+
+:root,
+:root[data-theme="night"] {
+  --bg: #0f1115;            /* фон приложения */
+  --surface: #171a21;       /* панели, шапки */
+  --surface-2: #1f232c;     /* поля ввода, наведение */
+  --border: #2a2f3a;
+  --text: #e8eaf0;
+  --muted: #8b93a7;
+  --accent: #6c8cff;        /* кнопки, акценты */
+  --accent-text: #ffffff;
+  --bubble-out: #3d5afe;    /* мои сообщения */
+  --bubble-out-text: #ffffff;
+  --bubble-in: #232834;     /* входящие */
+  --bubble-in-text: #e8eaf0;
+  --chat-bg: #0c0e12;       /* под фоновой картинкой */
+  --ok: #3ecf8e;
+  --warn: #ffb547;
+  --danger: #ff5d6c;
+  --shadow: 0 8px 30px rgb(0 0 0 / .45);
+}
+
+:root[data-theme="day"] {
+  --bg: #f3f5f9;
+  --surface: #ffffff;
+  --surface-2: #eef1f6;
+  --border: #dde2ea;
+  --text: #161a22;
+  --muted: #6a7385;
+  --accent: #3d5afe;
+  --accent-text: #ffffff;
+  --bubble-out: #3d5afe;
+  --bubble-out-text: #ffffff;
+  --bubble-in: #ffffff;
+  --bubble-in-text: #161a22;
+  --chat-bg: #e8ecf3;
+  --ok: #12a46b;
+  --warn: #c77800;
+  --danger: #d92d3f;
+  --shadow: 0 8px 30px rgb(20 30 60 / .15);
+}
+
+:root[data-theme="neon"] {
+  --bg: #0b0716;
+  --surface: #140d26;
+  --surface-2: #1d1435;
+  --border: #33245a;
+  --text: #f1eaff;
+  --muted: #a493c9;
+  --accent: #ff3ea5;
+  --accent-text: #ffffff;
+  --bubble-out: linear-gradient(135deg, #ff3ea5, #8a3bff);
+  --bubble-out-text: #ffffff;
+  --bubble-in: #221840;
+  --bubble-in-text: #f1eaff;
+  --chat-bg: #08050f;
+  --ok: #3dffc5;
+  --warn: #ffd23d;
+  --danger: #ff4d6d;
+  --shadow: 0 8px 30px rgb(138 59 255 / .3);
+}

@@ -141,3 +141,9 @@ export async function safetyNumber(me, peer) {
   }
   return groups; // 6 групп по 5 цифр
 }
+
+// Короткий отпечаток ключей пользователя для ссылки-приглашения / QR.
+export async function keyFingerprint(u) {
+  const h = new Uint8Array(await subtle.digest('SHA-256', enc.encode(`${u.name}:${u.ecdh}:${u.sign}`)));
+  return b64(h.subarray(0, 12)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}

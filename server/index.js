@@ -106,7 +106,7 @@ function noteFail(name) {
 
 // ---------- статика (веб-клиент) ----------
 const MIME = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
@@ -145,22 +145,84 @@ const online = new Map(); // name -> Set<ws>
 function send(ws, obj) { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 function sendTo(name, obj) { for (const ws of online.get(name) || []) send(ws, obj); }
 
+// Администраторы задаются переменной окружения ADMINS=логин1,логин2.
+// Админ управляет доступом (блокировка, запрет писать), но НЕ может читать
+// переписку: сообщения зашифрованы ключами пользователей.
+const ADMINS = new Set(String(process.env.ADMINS || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean));
+const isAdmin = (name) => ADMINS.has(name);
+
 function publicUser(name) {
   const u = db.users[name];
   return u && { name, ecdh: u.ecdh, sign: u.sign, avatar: u.avatar || '' };
+}
+
+function privacyOf(u) {
+  return { discoverable: u.discoverable !== false, showLastSeen: u.showLastSeen !== false };
+}
+
+function selfUser(name) {
+  const u = db.users[name];
+  return { ...publicUser(name), ...privacyOf(u), invite: ensureInvite(name), admin: isAdmin(name), muted: !!u.muted };
+}
+
+function ensureInvite(name) {
+  const u = db.users[name];
+  if (!u.invite) { u.invite = randomBytes(12).toString('base64url'); save(); }
+  return u.invite;
+}
+function byInvite(token) {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(token)) return null;
+  return Object.keys(db.users).find((n) => db.users[n].invite === token) || null;
+}
+
+// Кому можно узнать ключи пользователя по логину: всем, если он виден в поиске;
+// иначе — только тем, с кем он уже связан (переписка или приглашение).
+function allow(a, b) {
+  for (const [x, y] of [[a, b], [b, a]]) {
+    const u = db.users[x];
+    if (!u) continue;
+    u.allow ||= [];
+    if (!u.allow.includes(y)) { u.allow.push(y); if (u.allow.length > 5000) u.allow.shift(); save(); }
+  }
+}
+function canSee(viewer, target) {
+  const u = db.users[target];
+  if (!u || u.banned) return false;
+  return viewer === target || u.discoverable !== false || (u.allow || []).includes(viewer) || isAdmin(viewer);
+}
+
+// Статус «в сети»: взаимно — кто скрыл свой, не видит чужой.
+function presenceFor(viewer, target) {
+  const u = db.users[target], v = db.users[viewer];
+  if (!u || !v || u.showLastSeen === false || v.showLastSeen === false) return { name: target, hidden: true };
+  return { name: target, online: online.has(target), lastSeen: u.lastSeen || 0 };
+}
+const watchers = new Map(); // target -> Set<ws>
+function notifyPresence(target) {
+  for (const ws of watchers.get(target) || []) if (ws.user) send(ws, { t: 'presence', ...presenceFor(ws.user, target) });
 }
 
 function attach(ws, name) {
   ws.user = name;
   if (!online.has(name)) online.set(name, new Set());
   online.get(name).add(ws);
-  send(ws, { t: 'ready', me: publicUser(name) });
+  db.users[name].lastSeen = Date.now();
+  save();
+  send(ws, { t: 'ready', me: selfUser(name) });
   for (const m of db.queue[name] || []) send(ws, { t: 'msg', ...m });
+  notifyPresence(name);
 }
+
+function kick(name, msg) {
+  for (const ws of online.get(name) || []) { send(ws, { t: 'kicked', msg }); ws.close(); }
+}
+
+const bannedMsg = (u) => 'Аккаунт заблокирован' + (u.banReason ? `: ${u.banReason}` : '');
 
 wss.on('connection', (ws) => {
   ws.nonce = b64(crypto.getRandomValues(new Uint8Array(32)));
   ws.rate = { n: 0, at: Date.now() };
+  ws.watching = new Set();
   send(ws, { t: 'challenge', nonce: ws.nonce });
 
   ws.on('message', async (raw) => {
@@ -179,15 +241,15 @@ wss.on('connection', (ws) => {
       switch (m.t) {
         case 'register': {
           const name = String(m.name || '').toLowerCase();
-          if (!NAME_RE.test(name)) return fail('name', 'Ник: 3–24 символа, латиница, цифры, _');
-          if (db.users[name]) return fail('taken', 'Этот ник уже занят');
+          if (!NAME_RE.test(name)) return fail('name', 'Логин: 3–24 символа, латиница, цифры, _');
+          if (db.users[name]) return fail('taken', 'Этот логин уже занят');
           if (!(await validSpki(m.ecdh, 'ECDH')) || !(await validSpki(m.sign, 'ECDSA')))
             return fail('key', 'Некорректный ключ');
           if (!isB64(m.salt, 64) || !isB64(m.auth, 64) || !Number.isInteger(m.iter) || m.iter < MIN_ITER || m.iter > 5e6)
             return fail('pass', 'Некорректные данные пароля');
           if (!m.backup || !isB64(m.backup.iv, 24) || !isB64(m.backup.ct, 4096)) return fail('backup', 'Некорректная копия ключей');
           if (!(await verifySig(m.sign, ws.nonce, m.sig))) return fail('sig', 'Подпись не прошла');
-          if (db.users[name]) return fail('taken', 'Этот ник уже занят');
+          if (db.users[name]) return fail('taken', 'Этот логин уже занят');
           const avatar = AVATAR_RE.test(m.avatar || '') ? (m.avatar || '') : '';
           const authSalt = randomBytes(16).toString('base64');
           db.users[name] = {
@@ -200,7 +262,7 @@ wss.on('connection', (ws) => {
           return reply({ t: 'ok' });
         }
         case 'prelogin': {
-          // соль для PBKDF2; для несуществующего ника — правдоподобная фальшивая
+          // соль для PBKDF2; для несуществующего логина — правдоподобная фальшивая
           const name = String(m.name || '').toLowerCase();
           const u = db.users[name];
           return reply({ t: 'salt', salt: u?.salt || fakeSalt(name), iter: u?.iter || 600000 });
@@ -214,6 +276,7 @@ wss.on('connection', (ws) => {
             timingSafeEqual(Buffer.from(await hashAuth(m.auth, u.authSalt), 'base64'), Buffer.from(u.authHash, 'base64'));
           if (!ok) { noteFail(name); return fail('badpass', 'Неверный логин или пароль'); }
           fails.delete(name);
+          if (u.banned) return fail('banned', bannedMsg(u));
           return reply({ t: 'backup', backup: u.backup, user: publicUser(name) });
         }
         case 'login': {
@@ -221,34 +284,72 @@ wss.on('connection', (ws) => {
           const u = db.users[name];
           if (!u) return fail('nouser', 'Пользователь не найден');
           if (!(await verifySig(u.sign, ws.nonce, m.sig))) return fail('sig', 'Подпись не прошла');
+          if (u.banned) return fail('banned', bannedMsg(u));
           attach(ws, name);
           return reply({ t: 'ok' });
         }
       }
 
       if (!ws.user) return fail('auth', 'Нужно войти');
+      const me = db.users[ws.user];
+      if (!me || me.banned) { ws.close(); return; }
 
       switch (m.t) {
         case 'lookup': {
-          const u = publicUser(String(m.name || '').toLowerCase());
-          return u ? reply({ t: 'user', user: u }) : fail('nouser', 'Пользователь не найден');
+          let name = String(m.name || '').toLowerCase();
+          if (m.invite) {
+            name = byInvite(m.invite);
+            if (!name || db.users[name].banned) return fail('nouser', 'Приглашение недействительно');
+            allow(ws.user, name);
+          } else if (!canSee(ws.user, name)) return fail('nouser', 'Пользователь не найден');
+          return reply({ t: 'user', user: publicUser(name) });
+        }
+        case 'search': {
+          const q = String(m.q || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+          if (q.length < 2) return reply({ t: 'found', users: [] });
+          const users = [];
+          for (const [name, u] of Object.entries(db.users)) {
+            if (name === ws.user || u.banned || u.discoverable === false || !name.startsWith(q)) continue;
+            users.push({ name, avatar: u.avatar || '' });
+            if (users.length >= 10) break;
+          }
+          return reply({ t: 'found', users });
+        }
+        case 'presence': {
+          const name = String(m.name || '').toLowerCase();
+          if (!canSee(ws.user, name)) return reply({ t: 'presence', name, hidden: true });
+          if (!ws.watching.has(name) && ws.watching.size < 500) {
+            ws.watching.add(name);
+            if (!watchers.has(name)) watchers.set(name, new Set());
+            watchers.get(name).add(ws);
+          }
+          return reply({ t: 'presence', ...presenceFor(ws.user, name) });
         }
         case 'profile': {
-          if (!AVATAR_RE.test(m.avatar || '')) return fail('avatar', 'Некорректная аватарка');
-          db.users[ws.user].avatar = m.avatar || '';
+          if (m.avatar !== undefined) {
+            if (!AVATAR_RE.test(m.avatar || '')) return fail('avatar', 'Некорректная аватарка');
+            me.avatar = m.avatar || '';
+          }
+          if (typeof m.discoverable === 'boolean') me.discoverable = m.discoverable;
+          if (typeof m.showLastSeen === 'boolean') { me.showLastSeen = m.showLastSeen; notifyPresence(ws.user); }
+          if (m.resetInvite) delete me.invite;
           save();
-          return reply({ t: 'ok' });
+          return reply({ t: 'me', me: selfUser(ws.user) });
         }
         case 'send': {
           const to = String(m.to || '').toLowerCase();
-          if (!db.users[to]) return fail('nouser', 'Получатель не найден');
+          const target = db.users[to];
+          if (!target) return fail('nouser', 'Получатель не найден');
+          if (me.muted) return fail('muted', 'Администратор запретил вам отправлять сообщения');
+          if (target.banned) return fail('banned', 'Пользователь заблокирован');
           if (typeof m.id !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(m.id)) return fail('id', 'id');
           if (typeof m.iv !== 'string' || !B64_RE.test(m.iv) || m.iv.length > 24) return fail('iv', 'iv');
           if (typeof m.ct !== 'string' || !B64_RE.test(m.ct) || m.ct.length > MAX_CT) return fail('ct', 'Сообщение слишком большое');
           const q = (db.queue[to] ||= []);
           if (q.length >= MAX_QUEUE) return fail('full', 'Очередь получателя переполнена');
+          allow(ws.user, to);
           const pkt = { id: m.id, from: ws.user, to, iv: m.iv, ct: m.ct, rts: now };
-          if (!q.some((x) => x.id === pkt.id && x.from === pkt.from)) q.push(pkt);
+          if (!q.some((x) => x.id === pkt.id && x.from === pkt.from)) { q.push(pkt); me.sent = (me.sent || 0) + 1; }
           save();
           sendTo(to, { t: 'msg', ...pkt });
           return reply({ t: 'sent', id: m.id, rts: now });
@@ -264,6 +365,47 @@ wss.on('connection', (ws) => {
           return;
         }
         case 'ping': return reply({ t: 'pong' });
+
+        // ---------- администрирование ----------
+        case 'admin.list': {
+          if (!isAdmin(ws.user)) return fail('forbidden', 'Нет прав');
+          const q = String(m.q || '').toLowerCase();
+          const all = Object.entries(db.users).filter(([n]) => n.includes(q));
+          const users = all
+            .sort((a, b) => (b[1].lastSeen || b[1].created) - (a[1].lastSeen || a[1].created))
+            .slice(0, 200)
+            .map(([name, u]) => ({
+              name, avatar: u.avatar || '', created: u.created, lastSeen: u.lastSeen || 0,
+              online: online.has(name), banned: !!u.banned, banReason: u.banReason || '', muted: !!u.muted,
+              admin: isAdmin(name), sent: u.sent || 0, queued: (db.queue[name] || []).length,
+              discoverable: u.discoverable !== false,
+            }));
+          const stats = {
+            users: Object.keys(db.users).length, online: online.size,
+            banned: Object.values(db.users).filter((u) => u.banned).length,
+            queued: Object.values(db.queue).reduce((s, q) => s + q.length, 0),
+          };
+          return reply({ t: 'admin.users', users, stats, total: all.length });
+        }
+        case 'admin.set': {
+          if (!isAdmin(ws.user)) return fail('forbidden', 'Нет прав');
+          const name = String(m.name || '').toLowerCase();
+          const u = db.users[name];
+          if (!u) return fail('nouser', 'Пользователь не найден');
+          if (isAdmin(name)) return fail('forbidden', 'Нельзя ограничить администратора');
+          if (typeof m.banned === 'boolean') {
+            u.banned = m.banned;
+            u.banReason = m.banned ? String(m.reason || '').slice(0, 200) : '';
+            if (m.banned) kick(name, bannedMsg(u));
+          }
+          if (typeof m.muted === 'boolean') {
+            u.muted = m.muted;
+            for (const w of online.get(name) || []) send(w, { t: 'me', me: selfUser(name) });
+          }
+          save();
+          console.log(`[admin] ${ws.user}: ${name} banned=${!!u.banned} muted=${!!u.muted}`);
+          return reply({ t: 'ok' });
+        }
       }
     } catch (e) {
       console.error(e);
@@ -272,13 +414,19 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
+    for (const n of ws.watching) watchers.get(n)?.delete(ws);
     if (!ws.user) return;
     const set = online.get(ws.user);
     set?.delete(ws);
-    if (set && !set.size) online.delete(ws.user);
+    if (set && !set.size) {
+      online.delete(ws.user);
+      if (db.users[ws.user]) { db.users[ws.user].lastSeen = Date.now(); save(); }
+      notifyPresence(ws.user);
+    }
   });
 });
 
 server.listen(PORT, () => {
   console.log(`Матрёшка: http://localhost:${PORT}  (данные: ${DB_FILE})`);
+  if (ADMINS.size) console.log(`Администраторы: ${[...ADMINS].join(', ')}`);
 });

@@ -114,14 +114,53 @@
   <dialog id="dlg-add" class="dlg">
     <form method="dialog" id="add-form">
       <h2>Новый чат</h2>
-      <label>Ник собеседника
-        <input id="add-name" required autocapitalize="none" spellcheck="false" placeholder="ник">
+      <label>Логин или ссылка-приглашение
+        <input id="add-name" required autocapitalize="none" spellcheck="false" placeholder="начните вводить логин" autocomplete="off">
       </label>
+      <div id="add-suggest" class="suggest"></div>
       <p id="add-error" class="error"></p>
+      <div class="add-actions">
+        <button class="btn" type="button" id="scan-btn">📷 Сканировать QR</button>
+        <button class="btn" type="button" id="myqr-btn">▦ Мой QR и ссылка</button>
+      </div>
       <div class="row end">
         <button class="btn" value="cancel" formnovalidate>Отмена</button>
         <button class="btn primary" id="add-ok" value="ok">Начать</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-myqr" class="dlg">
+    <form method="dialog">
+      <h2>Мой QR-код</h2>
+      <p class="muted small">Покажите код собеседнику или отправьте ссылку. По ним вас найдут, даже если вы скрыты из поиска. Если отсканировать код при встрече, ключи шифрования будут сразу проверены.</p>
+      <div id="myqr" class="qr"></div>
+      <p id="mylink" class="mono muted link-box"></p>
+      <div class="row wrap end">
+        <button class="btn" type="button" id="copy-link-btn">Скопировать ссылку</button>
+        <button class="btn" type="button" id="share-link-btn" hidden>Поделиться</button>
+        <button class="btn primary" value="ok">Готово</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-scan" class="dlg">
+    <form method="dialog">
+      <h2>Сканировать QR-код</h2>
+      <div class="scan-box"><video id="scan-video" playsinline muted></video><div class="scan-frame"></div></div>
+      <p id="scan-error" class="error"></p>
+      <div class="row end"><button class="btn" value="cancel">Закрыть</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-admin" class="dlg wide">
+    <form method="dialog">
+      <h2>Администрирование</h2>
+      <p class="muted small">Можно блокировать вход и запрещать отправку сообщений. Переписка зашифрована ключами пользователей, поэтому её содержимое недоступно никому, в том числе администратору.</p>
+      <div id="admin-stats" class="admin-stats"></div>
+      <input id="admin-q" placeholder="Поиск по логину" autocapitalize="none" spellcheck="false" autocomplete="off">
+      <div id="admin-list" class="admin-list"></div>
+      <div class="row end"><button class="btn primary" value="ok">Закрыть</button></div>
     </form>
   </dialog>
 
@@ -148,6 +187,16 @@
       <div id="theme-row" class="row wrap"></div>
       <h3>Сервер</h3>
       <p id="server-url" class="mono muted"></p>
+      <h3>Конфиденциальность</h3>
+      <label class="switch"><input type="checkbox" id="priv-discoverable"><span>Находить меня по логину и в поиске</span></label>
+      <p class="muted small sub">Если выключить, написать вам смогут только те, у кого есть ваша ссылка или QR-код, и те, с кем вы уже переписывались.</p>
+      <label class="switch"><input type="checkbox" id="priv-lastseen"><span>Показывать, когда я был в сети</span></label>
+      <p class="muted small sub">Если скрыть своё время, вы тоже не будете видеть чужое.</p>
+      <div class="row wrap"><button class="btn sm" type="button" id="reset-invite-btn">Сбросить мою ссылку-приглашение</button></div>
+      <div id="admin-row" hidden>
+        <h3>Администрирование</h3>
+        <div class="row wrap"><button class="btn" type="button" id="admin-btn">Открыть панель</button></div>
+      </div>
       <h3>Пин-код</h3>
       <div class="row wrap">
         <button class="btn" id="pin-set-btn" type="button">Поставить пин-код</button>

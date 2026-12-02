@@ -6,17 +6,21 @@
   "type": "module",
   "scripts": {
     "start": "node server/index.js",
-    "test": "node test/e2e.mjs",
+    "test": "node test/e2e.mjs && node test/social.mjs",
     "android:add": "cap add android",
     "android:sync": "cap sync android"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "ws": "8.18.0"
   },
   "devDependencies": {
     "@capacitor/android": "8.6.2",
     "@capacitor/cli": "8.6.2",
-    "@capacitor/core": "8.6.2"
+    "@capacitor/core": "8.6.2",
+    "jsqr": "^1.4.0",
+    "qrcode-generator": "^2.0.4"
   }
 }

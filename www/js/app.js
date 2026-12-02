@@ -13,6 +13,8 @@ const state = {
   contacts: new Map(),
   active: null,      // имя открытого собеседника
   settings: { theme: 'sunset', bg: 'sunset' },
+  presence: new Map(),
+  myFp: '',
 };
 
 // ---------------- утилиты интерфейса ----------------
@@ -106,6 +108,8 @@ async function boot() {
   applyLook();
 
   const identity = await kv.get('identity');
+  const inv = parseInvite(location.hash);
+  if (inv && !identity) { await kv.set('pendingInvite', inv); history.replaceState(null, '', location.pathname); }
   if (!identity) return showSetup();
 
   state.identity = identity;
@@ -116,6 +120,7 @@ async function boot() {
 }
 
 async function startApp() {
+  state.myFp = await C.keyFingerprint(state.me);
   showMain();
   if (!state.net) connect(await kv.get('server'));
 }
@@ -344,15 +349,21 @@ function connect(server) {
   net.on('challenge', async (m) => {
     try {
       await net.request({ t: 'login', name: state.me.name, sig: await C.signNonce(state.identity, m.nonce) });
-    } catch (e) { toast('Вход не удался: ' + e.message); }
+    } catch (e) {
+      if (e.code === 'banned') { net.close(); setConn('off'); showBanned(e.message); return; }
+      toast('Вход не удался: ' + e.message);
+    }
   });
   net.on('ready', (m) => {
     setConn('on');
-    if (m.me?.avatar !== undefined && m.me.avatar !== state.me.avatar) {
-      state.me.avatar = m.me.avatar; kv.set('me', state.me); renderMe();
-    }
+    updateMe(m.me);
     flushOutbox();
+    if (state.active) watchPresence(state.active);
+    handlePendingInvite();
   });
+  net.on('me', (m) => updateMe(m.me));
+  net.on('kicked', (m) => { net.close(); setConn('off'); showBanned(m.msg); });
+  net.on('presence', (p) => { state.presence.set(p.name, p); if (p.name === state.active) renderPeerStatus(state.contacts.get(p.name)); });
   net.on('close', () => setConn('off'));
   net.on('msg', onIncoming);
   net.on('delivered', async (m) => {
@@ -362,10 +373,80 @@ function connect(server) {
   net.connect();
 }
 
+function updateMe(me) {
+  if (!me) return;
+  const avatarChanged = me.avatar !== state.me.avatar;
+  Object.assign(state.me, me);
+  kv.set('me', state.me);
+  if (avatarChanged) renderMe();
+  $('admin-row').hidden = !state.me.admin;
+}
+
+function showBanned(msg) {
+  $('main').hidden = true;
+  $('setup').hidden = false;
+  showSetup();
+  $('setup-error').textContent = msg || 'Аккаунт заблокирован';
+}
+
 // ---------------- контакты ----------------
 async function fetchUser(name) {
   const { user } = await state.net.request({ t: 'lookup', name });
   return user;
+}
+
+// Контакт по ссылке-приглашению / QR. fp — отпечаток ключей из ссылки:
+// если не совпал — сервер подменил ключи; если совпал и код отсканирован
+// при встрече — ключи считаются проверенными.
+async function contactByInvite(token, fp, viaQR) {
+  const { user: u } = await state.net.request({ t: 'lookup', invite: token });
+  if (u.name === state.me.name) throw new Error('Это ваша собственная ссылка');
+  if (fp && (await C.keyFingerprint(u)) !== fp) throw new Error('Ключи не совпадают с приглашением — возможна подмена. Чат не создан.');
+  let c = state.contacts.get(u.name);
+  if (!c) c = { name: u.name, ecdh: u.ecdh, sign: u.sign, avatar: u.avatar, verified: false, lastTs: Date.now(), last: '', unread: 0 };
+  else if (c.ecdh !== u.ecdh || c.sign !== u.sign) c.pending = { ecdh: u.ecdh, sign: u.sign };
+  if (fp && viaQR) { if (c.pending) { Object.assign(c, c.pending); delete c.pending; } c.verified = true; }
+  c.avatar = u.avatar;
+  state.contacts.set(c.name, c);
+  await contacts.put(c);
+  return c;
+}
+
+function parseInvite(text) {
+  const m = String(text).match(/[#&?]invite=([A-Za-z0-9_-]{8,40})(?:&k=([A-Za-z0-9_-]{8,40}))?/);
+  return m && { token: m[1], fp: m[2] || '' };
+}
+
+function myInviteLink() {
+  const base = /^https?:/.test(state.server) ? new URL(state.server).origin + '/' : location.origin + '/';
+  return `${base}#invite=${state.me.invite}&k=${state.myFp}`;
+}
+
+async function handlePendingInvite() {
+  const inv = parseInvite(location.hash) || (await kv.get('pendingInvite'));
+  if (!inv) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  await kv.del('pendingInvite');
+  try { const c = await contactByInvite(inv.token, inv.fp, false); openChat(c.name); }
+  catch (e) { toast(e.message); }
+}
+
+function watchPresence(name) {
+  state.net?.request({ t: 'presence', name }).then((p) => {
+    state.presence.set(name, p);
+    if (state.active === name) renderPeerStatus(state.contacts.get(name));
+  }).catch(() => {});
+}
+
+function presenceText(p) {
+  if (!p || p.hidden) return '';
+  if (p.online) return 'в сети';
+  if (!p.lastSeen) return '';
+  const d = Date.now() - p.lastSeen;
+  if (d < 60e3) return 'был(а) только что';
+  if (d < 3600e3) return `был(а) ${Math.floor(d / 60e3)} мин назад`;
+  if (new Date(p.lastSeen).toDateString() === new Date().toDateString()) return `был(а) в ${timeFmt.format(p.lastSeen)}`;
+  return `был(а) ${dayFmt.format(p.lastSeen)}`;
 }
 
 // Получаем ключи собеседника. Первый раз доверяем (TOFU) и запоминаем.
@@ -433,6 +514,7 @@ async function openChat(name) {
   $('peer-name').textContent = c.name;
   renderPeerStatus(c);
   renderList();
+  watchPresence(name);
 
   const box = $('messages');
   box.replaceChildren();
@@ -453,7 +535,10 @@ async function openChat(name) {
 }
 
 function renderPeerStatus(c) {
-  $('peer-status').textContent = c.verified ? '🔒 Ключи проверены' : '🔒 Ключи не проверены';
+  const pt = presenceText(state.presence.get(c.name));
+  const st = $('peer-status');
+  st.textContent = pt || (c.verified ? '🔒 Ключи проверены' : '🔒 Ключи не проверены');
+  st.classList.toggle('online', pt === 'в сети');
   $('verify-btn').classList.toggle('ok', !!c.verified);
   const w = $('key-warning');
   if (c.pending) {
@@ -614,21 +699,110 @@ document.addEventListener('visibilitychange', () => {
 $('add-btn').addEventListener('click', () => {
   $('add-error').textContent = '';
   $('add-name').value = '';
+  $('add-suggest').replaceChildren();
   $('dlg-add').showModal();
 });
+async function startChatWith(text) {
+  const inv = parseInvite(text);
+  const c = inv ? await contactByInvite(inv.token, inv.fp, false) : null;
+  const name = c ? c.name : text.trim().toLowerCase().replace(/^@/, '');
+  if (name === state.me.name) throw new Error('Это вы :)');
+  if (!c) await ensureContact(name);
+  $('dlg-add').close();
+  openChat(name);
+}
 $('add-form').addEventListener('submit', async (e) => {
   if (e.submitter?.value !== 'ok') return;
   e.preventDefault();
-  const name = $('add-name').value.trim().toLowerCase().replace(/^@/, '');
-  if (name === state.me.name) { $('add-error').textContent = 'Это вы :)'; return; }
+  try { await startChatWith($('add-name').value); } catch (ex) { $('add-error').textContent = ex.message; }
+});
+
+// подсказки при вводе логина
+let suggestTimer, suggestSeq = 0;
+$('add-name').addEventListener('input', () => {
+  clearTimeout(suggestTimer);
+  const q = $('add-name').value.trim().toLowerCase().replace(/^@/, '');
+  $('add-error').textContent = '';
+  if (q.length < 2 || parseInvite(q)) { $('add-suggest').replaceChildren(); return; }
+  suggestTimer = setTimeout(async () => {
+    const seq = ++suggestSeq;
+    try {
+      const { users } = await state.net.request({ t: 'search', q });
+      if (seq !== suggestSeq) return;
+      $('add-suggest').replaceChildren(...users.map((u) => {
+        const av = h('span', { class: 'avatar sm' });
+        renderAvatar(av, u.name, u.avatar);
+        return h('button', { type: 'button', class: 'suggest-item', onclick: () => startChatWith(u.name).catch((ex) => { $('add-error').textContent = ex.message; }) }, av, h('span', {}, u.name));
+      }));
+    } catch { /* нет связи */ }
+  }, 250);
+});
+
+// мой QR-код и ссылка
+$('myqr-btn').addEventListener('click', async () => {
+  if (!state.me.invite) { toast('Нет соединения с сервером'); return; }
+  const link = myInviteLink();
+  const { default: qrcode } = await import('../vendor/qrcode.mjs');
+  const qr = qrcode(0, 'M');
+  qr.addData(link);
+  qr.make();
+  $('myqr').innerHTML = qr.createSvgTag({ cellSize: 6, margin: 3, scalable: true });
+  $('mylink').textContent = link;
+  $('share-link-btn').hidden = !navigator.share;
+  $('dlg-myqr').showModal();
+});
+$('copy-link-btn').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(myInviteLink()); toast('Ссылка скопирована'); }
+  catch { toast('Не удалось скопировать — выделите ссылку вручную'); }
+});
+$('share-link-btn').addEventListener('click', () => {
+  navigator.share({ title: 'Матрёшка', text: `Напиши мне в Матрёшке: ${state.me.name}`, url: myInviteLink() }).catch(() => {});
+});
+
+// сканер QR (камера + jsQR)
+let scanStream = null, scanRAF = 0;
+function loadScript(src) {
+  return new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = rej; document.head.append(el); });
+}
+$('scan-btn').addEventListener('click', async () => {
+  $('scan-error').textContent = '';
+  $('dlg-scan').showModal();
   try {
-    await ensureContact(name);
-    $('dlg-add').close();
-    openChat(name);
-  } catch (ex) {
-    $('add-error').textContent = ex.message;
+    if (!window.jsQR) await loadScript('vendor/jsQR.js');
+    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    const v = $('scan-video');
+    v.srcObject = scanStream;
+    await v.play();
+    const cv = document.createElement('canvas');
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    const tick = async () => {
+      if (!scanStream) return;
+      if (v.videoWidth) {
+        const w = 480, hh = Math.round(480 * v.videoHeight / v.videoWidth);
+        cv.width = w; cv.height = hh;
+        ctx.drawImage(v, 0, 0, w, hh);
+        const code = window.jsQR(ctx.getImageData(0, 0, w, hh).data, w, hh, { inversionAttempts: 'dontInvert' });
+        const inv = code && parseInvite(code.data);
+        if (inv) {
+          stopScan(); $('dlg-scan').close();
+          try { const c = await contactByInvite(inv.token, inv.fp, true); $('dlg-add').close(); openChat(c.name); if (c.verified) toast('Ключи проверены по QR-коду ✓'); }
+          catch (e) { toast(e.message); }
+          return;
+        }
+      }
+      scanRAF = requestAnimationFrame(tick);
+    };
+    tick();
+  } catch (e) {
+    $('scan-error').textContent = 'Нет доступа к камере. Разрешите его в настройках браузера или телефона.';
   }
 });
+function stopScan() {
+  cancelAnimationFrame(scanRAF);
+  scanStream?.getTracks().forEach((t) => t.stop());
+  scanStream = null;
+}
+$('dlg-scan').addEventListener('close', stopScan);
 
 // проверка ключей
 let verifyingNew = false;
@@ -686,6 +860,9 @@ function openSettings() {
 
   $('server-url').textContent = state.server || '';
   renderPinSettings();
+  $('priv-discoverable').checked = state.me.discoverable !== false;
+  $('priv-lastseen').checked = state.me.showLastSeen !== false;
+  $('admin-row').hidden = !state.me.admin;
   if (!$('dlg-settings').open) $('dlg-settings').showModal();
 }
 
@@ -700,3 +877,63 @@ if ('serviceWorker' in navigator && !isNative && location.protocol !== 'file:') 
 }
 
 boot().catch((e) => { console.error(e); toast('Ошибка запуска: ' + e.message); });
+
+// ---------------- конфиденциальность ----------------
+async function setPrivacy(patch, el) {
+  try {
+    const { me } = await state.net.request({ t: 'profile', ...patch });
+    updateMe(me);
+    if (patch.resetInvite) toast('Старая ссылка и QR-код больше не работают');
+  } catch (e) {
+    toast(e.message);
+    if (el) el.checked = !el.checked;
+  }
+}
+$('priv-discoverable').addEventListener('change', (e) => setPrivacy({ discoverable: e.target.checked }, e.target));
+$('priv-lastseen').addEventListener('change', (e) => setPrivacy({ showLastSeen: e.target.checked }, e.target));
+$('reset-invite-btn').addEventListener('click', () => {
+  if (confirm('Сбросить ссылку-приглашение? Старая ссылка и QR-код перестанут работать.')) setPrivacy({ resetInvite: true });
+});
+
+// ---------------- администрирование ----------------
+const fullFmt = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+async function loadAdmin() {
+  try {
+    const r = await state.net.request({ t: 'admin.list', q: $('admin-q').value.trim().toLowerCase() });
+    $('admin-stats').replaceChildren(
+      ...[['Пользователей', r.stats.users], ['В сети', r.stats.online], ['Заблокировано', r.stats.banned], ['Ждут доставки', r.stats.queued]]
+        .map(([k, v]) => h('div', {}, h('b', {}, String(v)), h('span', {}, k))));
+    $('admin-list').replaceChildren(...r.users.map((u) => {
+      const av = h('span', { class: 'avatar sm' });
+      renderAvatar(av, u.name, u.avatar);
+      const act = (patch, label, cls = '') => h('button', { type: 'button', class: 'btn sm ' + cls, onclick: async () => {
+        if (patch.banned) {
+          const reason = prompt(`Заблокировать ${u.name}? Причина (необязательно):`, '');
+          if (reason === null) return;
+          patch.reason = reason;
+        }
+        try { await state.net.request({ t: 'admin.set', name: u.name, ...patch }); loadAdmin(); } catch (e) { toast(e.message); }
+      } }, label);
+      const tags = [
+        u.admin ? h('span', { class: 'tag' }, 'админ') : null,
+        u.online ? h('span', { class: 'tag ok' }, 'в сети') : null,
+        u.banned ? h('span', { class: 'tag bad' }, 'заблокирован') : null,
+        u.muted ? h('span', { class: 'tag warn' }, 'не может писать') : null,
+        !u.discoverable ? h('span', { class: 'tag' }, 'скрыт из поиска') : null,
+      ];
+      return h('div', { class: 'admin-user' + (u.banned ? ' banned' : '') },
+        av,
+        h('div', { class: 'au-body' },
+          h('div', { class: 'au-name' }, u.name, ...tags),
+          h('div', { class: 'muted small' },
+            `рег. ${fullFmt.format(u.created)} · был ${u.lastSeen ? fullFmt.format(u.lastSeen) : '—'} · отправил ${u.sent}`
+            + (u.banReason ? ` · причина: ${u.banReason}` : ''))),
+        u.admin ? null : h('div', { class: 'au-actions' },
+          u.muted ? act({ muted: false }, 'Разрешить писать') : act({ muted: true }, 'Запретить писать'),
+          u.banned ? act({ banned: false }, 'Вернуть доступ', 'primary') : act({ banned: true }, 'Заблокировать', 'danger')));
+    }), r.total > r.users.length ? h('p', { class: 'muted small' }, `Показаны ${r.users.length} из ${r.total}. Уточните поиск.`) : null);
+  } catch (e) { toast(e.message); }
+}
+$('admin-btn').addEventListener('click', () => { $('dlg-settings').close(); $('dlg-admin').showModal(); loadAdmin(); });
+let adminTimer;
+$('admin-q').addEventListener('input', () => { clearTimeout(adminTimer); adminTimer = setTimeout(loadAdmin, 250); });

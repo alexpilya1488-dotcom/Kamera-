@@ -30,6 +30,8 @@ jobs:
           npx cap add android
           # разрешаем ws:// (для теста в локальной сети без HTTPS)
           sed -i 's/<application\b/<application android:usesCleartextTraffic="true"/' android/app/src/main/AndroidManifest.xml
+          # камера — для сканирования QR-кодов
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
           # иконки и заставка «Матрёшки»
           cp -r android-res/. android/app/src/main/res/
           npx cap sync android

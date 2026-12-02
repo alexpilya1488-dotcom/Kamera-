@@ -94,9 +94,12 @@ function wsUrl(server) {
   return u.toString();
 }
 
+// основной сервер (Cloudflare Workers) — для Android-приложения
+const MAIN_SERVER = 'https://kamera.alexpilya1488.workers.dev';
+
 function defaultServer() {
   if (!isNative && /^https?:$/.test(location.protocol)) return location.origin;
-  return '';
+  return MAIN_SERVER;
 }
 
 // ---------------- старт ----------------

@@ -6,7 +6,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { webcrypto as crypto } from 'node:crypto';
+import { webcrypto as crypto, scrypt as scryptCb, randomBytes, timingSafeEqual, createHmac } from 'node:crypto';
+import { promisify } from 'node:util';
+const scrypt = promisify(scryptCb);
 import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -30,6 +32,7 @@ try {
   db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
   db.users ||= {}; db.queue ||= {};
 } catch { /* первый запуск */ }
+db.secret ||= randomBytes(32).toString('base64'); // для «фальшивой» соли несуществующих ников
 
 let saveTimer = null;
 function save() {
@@ -73,6 +76,32 @@ async function validSpki(b, alg) {
       alg === 'ECDSA' ? ['verify'] : []);
     return true;
   } catch { return false; }
+}
+
+// ---------- пароль ----------
+// Клиент присылает не пароль, а производный ключ auth (PBKDF2 + HKDF на устройстве).
+// Мы храним только scrypt-хэш от auth. Ключ для расшифровки резервной копии
+// ключей выводится из пароля отдельно и на сервер не попадает.
+const MIN_ITER = 100000;
+async function hashAuth(authB64, saltB64) {
+  return (await scrypt(Buffer.from(authB64, 'base64'), Buffer.from(saltB64, 'base64'), 32, { N: 16384, r: 8, p: 1 })).toString('base64');
+}
+function fakeSalt(name) {
+  return createHmac('sha256', db.secret).update('salt|' + name).digest().subarray(0, 16).toString('base64');
+}
+const isB64 = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max && B64_RE.test(v);
+
+// Защита от подбора пароля: после 5 ошибок — пауза, растущая с каждой ошибкой.
+const fails = new Map(); // name -> { n, until }
+function lockedFor(name) {
+  const f = fails.get(name);
+  return f && f.until > Date.now() ? Math.ceil((f.until - Date.now()) / 1000) : 0;
+}
+function noteFail(name) {
+  const f = fails.get(name) || { n: 0, until: 0 };
+  f.n++;
+  if (f.n >= 5) f.until = Date.now() + Math.min(2 ** (f.n - 5) * 30e3, 3600e3);
+  fails.set(name, f);
 }
 
 // ---------- статика (веб-клиент) ----------
@@ -154,12 +183,38 @@ wss.on('connection', (ws) => {
           if (db.users[name]) return fail('taken', 'Этот ник уже занят');
           if (!(await validSpki(m.ecdh, 'ECDH')) || !(await validSpki(m.sign, 'ECDSA')))
             return fail('key', 'Некорректный ключ');
+          if (!isB64(m.salt, 64) || !isB64(m.auth, 64) || !Number.isInteger(m.iter) || m.iter < MIN_ITER || m.iter > 5e6)
+            return fail('pass', 'Некорректные данные пароля');
+          if (!m.backup || !isB64(m.backup.iv, 24) || !isB64(m.backup.ct, 4096)) return fail('backup', 'Некорректная копия ключей');
           if (!(await verifySig(m.sign, ws.nonce, m.sig))) return fail('sig', 'Подпись не прошла');
+          if (db.users[name]) return fail('taken', 'Этот ник уже занят');
           const avatar = AVATAR_RE.test(m.avatar || '') ? (m.avatar || '') : '';
-          db.users[name] = { ecdh: m.ecdh, sign: m.sign, avatar, created: now };
+          const authSalt = randomBytes(16).toString('base64');
+          db.users[name] = {
+            ecdh: m.ecdh, sign: m.sign, avatar, created: now,
+            salt: m.salt, iter: m.iter, authSalt, authHash: await hashAuth(m.auth, authSalt),
+            backup: { iv: m.backup.iv, ct: m.backup.ct },
+          };
           save();
           attach(ws, name);
           return reply({ t: 'ok' });
+        }
+        case 'prelogin': {
+          // соль для PBKDF2; для несуществующего ника — правдоподобная фальшивая
+          const name = String(m.name || '').toLowerCase();
+          const u = db.users[name];
+          return reply({ t: 'salt', salt: u?.salt || fakeSalt(name), iter: u?.iter || 600000 });
+        }
+        case 'plogin': {
+          const name = String(m.name || '').toLowerCase();
+          const wait = lockedFor(name);
+          if (wait) return fail('locked', `Слишком много попыток. Подождите ${wait} с`);
+          const u = db.users[name];
+          const ok = u?.authHash && isB64(m.auth, 64) &&
+            timingSafeEqual(Buffer.from(await hashAuth(m.auth, u.authSalt), 'base64'), Buffer.from(u.authHash, 'base64'));
+          if (!ok) { noteFail(name); return fail('badpass', 'Неверный логин или пароль'); }
+          fails.delete(name);
+          return reply({ t: 'backup', backup: u.backup, user: publicUser(name) });
         }
         case 'login': {
           const name = String(m.name || '').toLowerCase();

@@ -18,17 +18,45 @@
     <div class="setup-card">
       <img class="setup-logo" src="assets/icons/logo.webp" alt="">
       <h1>Матрёшка</h1>
-      <p class="muted">Мессенджер со сквозным шифрованием. Ключи создаются на этом устройстве и никогда его не покидают.</p>
-      <form id="setup-form" autocomplete="off">
-        <label>Ник
-          <input id="setup-name" required minlength="3" maxlength="24" pattern="[a-zA-Z0-9_]{3,24}" placeholder="например, alex_88" autocapitalize="none" spellcheck="false">
+      <p class="muted">Мессенджер со сквозным шифрованием. Сообщения шифруются на вашем устройстве — сервер не может их прочитать.</p>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab on" data-mode="login" role="tab">Вход</button>
+        <button type="button" class="tab" data-mode="register" role="tab">Регистрация</button>
+      </div>
+      <form id="setup-form" autocomplete="on">
+        <label>Логин
+          <input id="setup-name" name="username" autocomplete="username" required minlength="3" maxlength="24" pattern="[a-zA-Z0-9_]{3,24}" placeholder="например, alex_88" autocapitalize="none" spellcheck="false">
         </label>
+        <label>Пароль
+          <input id="setup-pass" name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="200" placeholder="не меньше 8 символов">
+        </label>
+        <label id="setup-pass2-row" hidden>Повторите пароль
+          <input id="setup-pass2" type="password" autocomplete="new-password" maxlength="200">
+        </label>
+        <p id="setup-hint" class="muted small hint" hidden>Пароль нельзя восстановить: им зашифрованы ваши ключи, и даже сервер его не знает. Запишите его.</p>
         <label id="setup-server-row">Адрес сервера
           <input id="setup-server" placeholder="https://ваш-сервер.ru" autocapitalize="none" spellcheck="false" inputmode="url">
         </label>
-        <button class="btn primary" type="submit">Создать аккаунт</button>
+        <button class="btn primary" id="setup-submit" type="submit">Войти</button>
         <p id="setup-error" class="error" role="alert"></p>
       </form>
+    </div>
+  </section>
+
+  <!-- Экран пин-кода -->
+  <section id="lock" class="screen lock" hidden>
+    <div class="lock-box">
+      <img class="lock-logo" src="assets/icons/logo.webp" alt="">
+      <p id="lock-title" class="lock-title">Введите пин-код</p>
+      <div id="pin-dots" class="pin-dots"><i></i><i></i><i></i><i></i></div>
+      <p id="lock-error" class="error lock-error"></p>
+      <div id="keypad" class="keypad">
+        <button type="button">1</button><button type="button">2</button><button type="button">3</button>
+        <button type="button">4</button><button type="button">5</button><button type="button">6</button>
+        <button type="button">7</button><button type="button">8</button><button type="button">9</button>
+        <button type="button" class="ghost" id="lock-alt"></button><button type="button">0</button>
+        <button type="button" class="ghost" data-k="del" aria-label="Стереть">⌫</button>
+      </div>
     </div>
   </section>
 
@@ -120,13 +148,29 @@
       <div id="theme-row" class="row wrap"></div>
       <h3>Сервер</h3>
       <p id="server-url" class="mono muted"></p>
-      <h3>Аккаунт</h3>
-      <p class="muted small">Ключи хранятся только на этом устройстве. Если очистить данные приложения — аккаунт будет потерян.</p>
+      <h3>Пин-код</h3>
       <div class="row wrap">
-        <button class="btn danger" id="wipe-btn" value="cancel" type="button">Удалить аккаунт с устройства</button>
+        <button class="btn" id="pin-set-btn" type="button">Поставить пин-код</button>
+        <button class="btn" id="pin-off-btn" type="button" hidden>Выключить</button>
+      </div>
+      <h3>Аккаунт</h3>
+      <p class="muted small">Чтобы войти на другом устройстве, используйте логин и пароль. История переписки хранится только на этом устройстве и при выходе удаляется.</p>
+      <div class="row wrap">
+        <button class="btn danger" id="wipe-btn" value="cancel" type="button">Выйти с этого устройства</button>
       </div>
       <div class="row end">
         <button class="btn primary" value="ok">Готово</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-pin-offer" class="dlg">
+    <form method="dialog">
+      <h2>Поставить пин-код?</h2>
+      <p class="muted">Пароль больше спрашивать не будем. Пин-код закроет приложение от посторонних, если кто-то возьмёт ваш телефон.</p>
+      <div class="row end">
+        <button class="btn" value="no">Не сейчас</button>
+        <button class="btn primary" value="yes">Поставить</button>
       </div>
     </form>
   </dialog>

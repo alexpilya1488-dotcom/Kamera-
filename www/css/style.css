@@ -186,3 +186,35 @@ label input { margin-top: 6px; }
   background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px;
   font-size: 14px; box-shadow: var(--shadow); z-index: 10; max-width: calc(100vw - 32px);
 }
+
+/* ---------- вкладки входа ---------- */
+.tabs { display: flex; gap: 4px; background: var(--surface-2); border-radius: 14px; padding: 4px; margin-top: 18px; }
+.tab { flex: 1; border: 0; background: none; padding: 9px; border-radius: 10px; font-weight: 600; color: var(--muted); }
+.tab.on { background: var(--accent); color: var(--accent-text); }
+.hint { margin: -6px 0 14px; line-height: 1.4; }
+
+/* ---------- пин-код ---------- */
+.lock {
+  position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+  background: var(--bg);
+  background-image: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 65%);
+}
+.lock-box { width: min(320px, 100%); padding: 16px; text-align: center; }
+.lock-logo { height: 84px; width: auto; filter: drop-shadow(3px 4px 0 rgb(0 0 0 / .6)); }
+.lock-title { font-size: 18px; font-weight: 700; margin: 18px 0 14px; }
+.pin-dots { display: flex; justify-content: center; gap: 16px; height: 18px; }
+.pin-dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--muted); transition: .12s; }
+.pin-dots i.on { background: var(--accent); border-color: var(--accent); transform: scale(1.1); }
+.pin-dots.shake { animation: shake .35s; }
+@keyframes shake { 20%, 60% { transform: translateX(-9px); } 40%, 80% { transform: translateX(9px); } }
+.lock-error { min-height: 1.3em; margin: 14px 0 6px; }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; justify-items: center; margin-top: 8px; }
+.keypad button {
+  width: 72px; height: 72px; border-radius: 50%; font-size: 26px; font-weight: 600;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.keypad button:active { background: var(--accent); color: var(--accent-text); }
+.keypad button.ghost { background: none; border-color: transparent; font-size: 15px; color: var(--muted); }
+.keypad button.ghost[data-k="del"] { font-size: 24px; }
+:root[data-theme="sunset"] .keypad button:not(.ghost) { border: 2px solid var(--ink); box-shadow: 2px 3px 0 var(--ink); }
+:root[data-theme="sunset"] .tab.on { box-shadow: 2px 2px 0 var(--ink); }

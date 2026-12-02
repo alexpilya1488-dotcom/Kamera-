@@ -111,17 +111,50 @@ async function boot() {
   state.identity = identity;
   state.me = await kv.get('me');
   for (const c of await contacts.all()) state.contacts.set(c.name, c);
-  showMain();
-  connect(await kv.get('server'), false);
+  if (await kv.get('pin')) return showLock('unlock', startApp);
+  startApp();
 }
+
+async function startApp() {
+  showMain();
+  if (!state.net) connect(await kv.get('server'));
+}
+
+// ---------------- вход / регистрация ----------------
+let setupMode = 'login';
+function setMode(mode) {
+  setupMode = mode;
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.mode === mode));
+  const reg = mode === 'register';
+  $('setup-pass2-row').hidden = !reg;
+  $('setup-hint').hidden = !reg;
+  $('setup-pass2').required = reg;
+  $('setup-pass').autocomplete = reg ? 'new-password' : 'current-password';
+  $('setup-submit').textContent = reg ? 'Создать аккаунт' : 'Войти';
+  $('setup-error').textContent = '';
+}
+document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => setMode(t.dataset.mode)));
 
 function showSetup() {
   $('setup').hidden = false;
   $('main').hidden = true;
+  $('lock').hidden = true;
   const def = defaultServer();
   $('setup-server').value = def;
   $('setup-server-row').hidden = !!def;
+  setMode('login');
   $('setup-name').focus();
+}
+
+// Временное соединение: получить nonce от сервера.
+function openTemp(server) {
+  const net = new Net(wsUrl(server));
+  const nonce = new Promise((resolve, reject) => {
+    net.on('challenge', (m) => resolve(m.nonce));
+    net.on('close', () => reject(new Error('Не удалось подключиться к серверу')));
+    net.connect();
+  });
+  return { net, nonce };
 }
 
 $('setup-form').addEventListener('submit', async (e) => {
@@ -129,41 +162,172 @@ $('setup-form').addEventListener('submit', async (e) => {
   const err = $('setup-error');
   err.textContent = '';
   const name = $('setup-name').value.trim().toLowerCase();
+  const pass = $('setup-pass').value;
+  const reg = setupMode === 'register';
+  if (pass.length < 8) { err.textContent = 'Пароль — не меньше 8 символов'; return; }
+  if (reg && pass !== $('setup-pass2').value) { err.textContent = 'Пароли не совпадают'; return; }
   let server = $('setup-server').value.trim() || defaultServer();
   if (!server) { err.textContent = 'Укажите адрес сервера'; $('setup-server-row').hidden = false; return; }
   if (!/^https?:\/\//.test(server)) server = 'https://' + server;
   try { new URL(server); } catch { err.textContent = 'Некорректный адрес сервера'; return; }
 
-  const btn = e.submitter || $('setup-form').querySelector('button');
+  const btn = $('setup-submit');
   btn.disabled = true;
-  btn.textContent = 'Создаю ключи…';
+  btn.textContent = reg ? 'Создаю ключи…' : 'Проверяю пароль…';
   let net;
   try {
-    const id = await C.generateIdentity();
-    net = new Net(wsUrl(server));
-    const nonce = await new Promise((resolve, reject) => {
-      net.on('challenge', (m) => resolve(m.nonce));
-      net.on('close', () => reject(new Error('Не удалось подключиться к серверу')));
-      net.connect();
-    });
-    await net.request({ t: 'register', name, ecdh: id.ecdhPub, sign: id.signPub, sig: await C.signNonce(id, nonce) });
+    const t = openTemp(server);
+    net = t.net;
+    const nonce = await t.nonce;
+    let raw, me;
+    if (reg) {
+      raw = await C.generateIdentity();
+      const salt = C.randomSalt();
+      const pk = await C.passwordKeys(pass, salt);
+      const backup = await C.sealBackup(pk.encKey, name, raw);
+      await net.request({
+        t: 'register', name, ecdh: raw.ecdhPub, sign: raw.signPub, sig: await C.signNonceRaw(raw, nonce),
+        salt, iter: C.PBKDF2_ITER, auth: pk.auth, backup,
+      }, 30000);
+      me = { name, ecdh: raw.ecdhPub, sign: raw.signPub, avatar: '' };
+    } else {
+      const { salt, iter } = await net.request({ t: 'prelogin', name });
+      const pk = await C.passwordKeys(pass, salt, iter);
+      const res = await net.request({ t: 'plogin', name, auth: pk.auth }, 30000);
+      try { raw = await C.openBackup(pk.encKey, name, res.backup); }
+      catch { throw new Error('Не удалось расшифровать ключи'); }
+      me = res.user;
+    }
     net.close();
-    state.identity = { ecdh: id.ecdh, sign: id.sign };
-    state.me = { name, ecdh: id.ecdhPub, sign: id.signPub, avatar: '' };
+    state.identity = await C.importIdentity(raw);
+    raw = null;
+    state.me = me;
     await kv.set('identity', state.identity);
     await kv.set('me', state.me);
     await kv.set('server', server);
+    $('setup-pass').value = $('setup-pass2').value = '';
     $('setup').hidden = true;
-    showMain();
-    connect(server, true);
+    startApp();
+    setTimeout(() => $('dlg-pin-offer').showModal(), 400);
   } catch (ex) {
     net?.close();
     err.textContent = ex.message || String(ex);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Создать аккаунт';
+    btn.textContent = reg ? 'Создать аккаунт' : 'Войти';
   }
 });
+
+$('dlg-pin-offer').addEventListener('close', () => {
+  if ($('dlg-pin-offer').returnValue === 'yes') showLock('set1');
+});
+
+// ---------------- пин-код ----------------
+const PIN_LEN = 4, PIN_TRIES = 10;
+const lock = { mode: 'unlock', entry: '', first: '', done: null };
+
+function showLock(mode, done) {
+  lock.mode = mode; lock.entry = ''; lock.first = '';
+  if (done) lock.done = done;
+  $('lock').hidden = false;
+  $('lock-error').textContent = '';
+  renderLock();
+}
+
+function hideLock() {
+  $('lock').hidden = true;
+  const d = lock.done; lock.done = null;
+  d?.();
+}
+
+function renderLock() {
+  $('lock-title').textContent = { unlock: 'Введите пин-код', set1: 'Придумайте пин-код', set2: 'Повторите пин-код' }[lock.mode];
+  $('lock-alt').textContent = lock.mode === 'unlock' ? 'Выйти' : 'Отмена';
+  [...$('pin-dots').children].forEach((d, i) => d.classList.toggle('on', i < lock.entry.length));
+}
+
+function shake() {
+  const d = $('pin-dots');
+  d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake');
+  navigator.vibrate?.(120);
+}
+
+async function pinDigit(k) {
+  if (k === 'del') { lock.entry = lock.entry.slice(0, -1); return renderLock(); }
+  if (lock.entry.length >= PIN_LEN) return;
+  lock.entry += k;
+  renderLock();
+  if (lock.entry.length < PIN_LEN) return;
+
+  const entry = lock.entry;
+  if (lock.mode === 'set1') {
+    lock.first = entry; lock.entry = ''; lock.mode = 'set2';
+    return setTimeout(renderLock, 150);
+  }
+  if (lock.mode === 'set2') {
+    if (entry !== lock.first) {
+      shake(); $('lock-error').textContent = 'Не совпало, попробуйте ещё раз';
+      lock.mode = 'set1'; lock.entry = ''; lock.first = '';
+      return setTimeout(renderLock, 300);
+    }
+    const salt = C.randomSalt();
+    await kv.set('pin', { salt, hash: await C.pinHash(entry, salt), fails: 0 });
+    toast('Пин-код установлен');
+    renderPinSettings();
+    return hideLock();
+  }
+  // unlock
+  const pin = await kv.get('pin');
+  if (pin && (await C.pinHash(entry, pin.salt)) === pin.hash) {
+    pin.fails = 0; await kv.set('pin', pin);
+    return hideLock();
+  }
+  pin.fails = (pin.fails || 0) + 1;
+  await kv.set('pin', pin);
+  lock.entry = '';
+  shake();
+  const left = PIN_TRIES - pin.fails;
+  if (left <= 0) { await logout(); return; }
+  $('lock-error').textContent = left <= 3 ? `Неверный пин-код. Осталось попыток: ${left}` : 'Неверный пин-код';
+  setTimeout(renderLock, 300);
+}
+
+$('keypad').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.id === 'lock-alt') return;
+  pinDigit(b.dataset.k || b.textContent.trim());
+});
+$('lock-alt').addEventListener('click', async () => {
+  if (lock.mode === 'unlock') {
+    if (confirm('Забыли пин-код? Выйдите и войдите снова по логину и паролю. История переписки на этом устройстве будет удалена.')) await logout();
+  } else { lock.done = null; $('lock').hidden = true; }
+});
+document.addEventListener('keydown', (e) => {
+  if ($('lock').hidden) return;
+  if (/^[0-9]$/.test(e.key)) pinDigit(e.key);
+  else if (e.key === 'Backspace') pinDigit('del');
+});
+
+// Автоблокировка: если приложение было свёрнуто дольше 2 минут.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (state.me && hiddenAt && Date.now() - hiddenAt > 120e3 && (await kv.get('pin')) && $('lock').hidden) showLock('unlock');
+});
+
+async function renderPinSettings() {
+  const has = !!(await kv.get('pin'));
+  $('pin-set-btn').textContent = has ? 'Сменить пин-код' : 'Поставить пин-код';
+  $('pin-off-btn').hidden = !has;
+}
+$('pin-set-btn').addEventListener('click', () => { $('dlg-settings').close(); showLock('set1'); });
+$('pin-off-btn').addEventListener('click', async () => { await kv.del('pin'); toast('Пин-код выключен'); renderPinSettings(); });
+
+async function logout() {
+  state.net?.close();
+  await wipeAll();
+  location.reload();
+}
 
 // ---------------- соединение ----------------
 function setConn(status) {
@@ -521,14 +685,13 @@ function openSettings() {
   }, t.name)));
 
   $('server-url').textContent = state.server || '';
+  renderPinSettings();
   if (!$('dlg-settings').open) $('dlg-settings').showModal();
 }
 
 $('wipe-btn').addEventListener('click', async () => {
-  if (!confirm('Удалить ключи и всю переписку с этого устройства? Восстановить аккаунт будет невозможно.')) return;
-  state.net?.close();
-  await wipeAll();
-  location.reload();
+  if (!confirm('Выйти с этого устройства? История переписки здесь будет удалена. Войти снова можно по логину и паролю.')) return;
+  await logout();
 });
 
 // service worker (офлайн-оболочка для PWA)

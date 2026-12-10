@@ -140,6 +140,30 @@
 
 <div id="loader"><div class="spin"></div><p id="loader-txt">Загрузка…</p></div>
 
+<script>
+// Защита от «вечной загрузки»: если модули не поднялись — покажем причину.
+(function () {
+  function fail(msg) {
+    var t = document.getElementById('loader-txt');
+    var sp = document.querySelector('#loader .spin');
+    if (sp) sp.style.display = 'none';
+    if (t) t.innerHTML = 'Не удалось загрузить игру.<br><small style="opacity:.7">' + msg +
+      '</small><br><br><a href="" onclick="location.reload();return false;" style="color:#ffb13a">Обновить</a>';
+  }
+  window.addEventListener('error', function (e) {
+    if (e && (e.filename || '').indexOf('.js') >= 0) fail('Ошибка скрипта. Обновите страницу или браузер.');
+  }, true);
+  // если за 15 c меню не появилось — значит что-то зависло
+  window.__bootTimer = setTimeout(function () {
+    var menu = document.getElementById('screen-menu');
+    var ld = document.getElementById('loader');
+    if (ld && !ld.classList.contains('hidden') && menu && menu.classList.contains('hidden'))
+      fail('Проверьте интернет и обновите страницу.');
+  }, 15000);
+  if (!HTMLScriptElement.supports || !HTMLScriptElement.supports('importmap'))
+    fail('Старый браузер без поддержки import maps. Обновите браузер.');
+})();
+</script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

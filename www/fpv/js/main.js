@@ -262,6 +262,7 @@ $('#btn-resume').addEventListener('click', () => {
 addEventListener('resize', () => { if (game) applyLayout(); });
 
 // старт
+if (window.__bootTimer) clearTimeout(window.__bootTimer);
 Audio.setVolumes(settings);
 show('menu');
 $('#loader').classList.add('hidden');

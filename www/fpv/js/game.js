@@ -21,11 +21,13 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.s.graphics === 'high' ? 2 : 1.3));
     this.renderer.shadowMap.enabled = this.s.graphics !== 'low' && this.s.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.72;
     this._resize();
     addEventListener('resize', () => this._resize());
 
-    const { scene, sun } = makeScene(this.s.graphics);
-    this.scene = scene; this.sun = sun;
+    const { scene, sun, clouds } = makeScene(this.s.graphics);
+    this.scene = scene; this.sun = sun; this.clouds = clouds;
     this.camera = new THREE.PerspectiveCamera(this._fov(), innerWidth / innerHeight, 0.3, 600);
 
     this.cityInfo = await buildCity(scene, this.s.graphics);
@@ -141,6 +143,9 @@ export class Game {
     this.updateFx(dt);
 
     Audio.updateEngine(inp.throttle, this.drone.speed());
+
+    // лёгкий дрейф облаков
+    if (this.clouds) { this.clouds.position.x += dt * 1.6; if (this.clouds.position.x > 300) this.clouds.position.x -= 600; }
 
     this.updateCamera();
     this.checkEnd();

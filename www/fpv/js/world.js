@@ -1,6 +1,7 @@
 // Построение сцены: небо, земля, город, дорога, зелень, точки сопротивления.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Sky } from 'three/addons/Sky.js';
 import { loadModel, instance } from './assets.js';
 
 export const CITY_Z = 24;          // линия города (куда рвётся колонна)
@@ -9,13 +10,33 @@ export const LANE_W = 26;          // ширина дороги
 
 export function makeScene(quality) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x9fc6e8);
-  scene.fog = new THREE.Fog(0x9fc6e8, 120, 340);
+  scene.fog = new THREE.Fog(0xbcd6ec, 160, 420);
 
-  const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x4a5a3a, 0.9);
+  // --- атмосферное небо с солнцем ---
+  const sky = new Sky();
+  sky.scale.setScalar(6000);
+  const u = sky.material.uniforms;
+  u.turbidity.value = 5;
+  u.rayleigh.value = 2.2;
+  u.mieCoefficient.value = 0.005;
+  u.mieDirectionalG.value = 0.86;
+  const elevation = 24, azimuth = 150;
+  const phi = THREE.MathUtils.degToRad(90 - elevation);
+  const theta = THREE.MathUtils.degToRad(azimuth);
+  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+  u.sunPosition.value.copy(sunDir);
+  scene.add(sky);
+  // цвет тумана под горизонт
+  scene.fog.color.setHSL(0.6, 0.45, 0.82);
+
+  // облака
+  const clouds = makeClouds(quality);
+  scene.add(clouds);
+
+  const hemi = new THREE.HemisphereLight(0xdcecff, 0x4a5a3a, 0.75);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff2d6, 1.4);
-  sun.position.set(40, 90, 30);
+  const sun = new THREE.DirectionalLight(0xfff2d6, 1.5);
+  sun.position.copy(sunDir).multiplyScalar(120);
   if (quality !== 'low') {
     sun.castShadow = true;
     sun.shadow.mapSize.set(quality === 'high' ? 2048 : 1024, quality === 'high' ? 2048 : 1024);
@@ -55,7 +76,43 @@ export function makeScene(quality) {
   }
   scene.add(roadGrp);
 
-  return { scene, sun };
+  return { scene, sun, clouds };
+}
+
+// Пухлые облака из мягких спрайтов.
+function makeClouds(quality) {
+  const grp = new THREE.Group();
+  if (quality === 'low') return grp;
+  const tex = cloudTexture();
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.9, depthWrite: false, fog: false, toneMapped: false });
+  const n = quality === 'high' ? 16 : 10;
+  const rng = mulberry(9);
+  for (let i = 0; i < n; i++) {
+    const s = new THREE.Sprite(mat.clone());
+    const size = 90 + rng() * 140;
+    s.scale.set(size, size * (0.45 + rng() * 0.18), 1);
+    s.position.set((rng() - 0.5) * 900, 170 + rng() * 140, (rng() - 0.5) * 900);
+    s.material.opacity = 0.78 + rng() * 0.22;
+    grp.add(s);
+  }
+  return grp;
+}
+
+function cloudTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 256, 256);
+  // несколько мягких белых клубов
+  for (let i = 0; i < 14; i++) {
+    const x = 60 + Math.random() * 136, y = 90 + Math.random() * 76;
+    const r = 30 + Math.random() * 50;
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+    grad.addColorStop(0.6, 'rgba(255,255,255,0.5)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c); return t;
 }
 
 // Текстура асфальта с осевой разметкой и краевыми линиями.

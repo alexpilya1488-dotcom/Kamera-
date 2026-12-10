@@ -198,35 +198,50 @@ export function buildGrass(scene, quality) {
   return mesh;
 }
 
-// Город из промышленных зданий + центральный объект обороны (ядро).
+// Небольшой аккуратный городок из нормальных моделей + центральное ядро.
 export async function buildCity(scene, quality) {
   const grp = new THREE.Group(); scene.add(grp);
-  const models = ['industrial/building-a.glb', 'industrial/building-c.glb',
-    'industrial/building-f.glb', 'industrial/building-k.glb'];
+  const houses = ['town/building-type-a.glb', 'town/building-type-b.glb', 'town/building-type-e.glb',
+    'town/building-type-g.glb', 'town/building-type-k.glb', 'town/building-type-m.glb',
+    'town/building-type-q.glb', 'town/building-type-s.glb'];
+  const shops = ['town/building-a.glb', 'town/building-c.glb', 'town/building-f.glb'];
+  const extras = ['town/tree-small.glb', 'town/tree-large.glb', 'town/fence.glb', 'town/planter.glb'];
   const loaded = {};
-  for (const m of models) { try { loaded[m] = await loadModel(m); } catch {} }
+  for (const m of [...houses, ...shops, ...extras]) { try { loaded[m] = await loadModel(m); } catch {} }
 
   const rng = mulberry(7);
-  for (let i = 0; i < 26; i++) {
-    const m = models[(rng() * models.length) | 0];
-    if (!loaded[m]) continue;
-    const o = instance(loaded[m]);
-    const s = 5 + rng() * 4;
-    o.scale.setScalar(s);
-    // по бокам от дороги, за линией города
-    const side = rng() < 0.5 ? -1 : 1;
-    o.position.set(side * (LANE_W / 2 + 6 + rng() * 60), 0, CITY_Z + rng() * 90);
-    o.rotation.y = rng() * Math.PI * 2;
-    setShadow(o, quality);
-    grp.add(o);
+  const CORE_Z = CITY_Z + 34;
+  // домики аккуратными рядами по обе стороны от площади с ядром
+  const place = (m, x, z, s, ry) => {
+    if (!loaded[m]) return;
+    const o = instance(loaded[m]); o.scale.setScalar(s);
+    o.position.set(x, 0, z); o.rotation.y = ry;
+    setShadow(o, quality); grp.add(o);
+  };
+  for (let row = 0; row < 3; row++) {
+    const z = CITY_Z + 6 + row * 13;
+    for (let col = 0; col < 4; col++) {
+      // по две группы домов слева и справа от дороги
+      for (const side of [-1, 1]) {
+        const x = side * (LANE_W / 2 + 10 + col * 13);
+        const m = (col === 0 && row === 1) ? shops[(rng() * shops.length) | 0] : houses[(rng() * houses.length) | 0];
+        place(m, x, z, 6.5 + rng() * 1.5, side < 0 ? Math.PI / 2 : -Math.PI / 2);
+        // палисадник: дерево/клумба перед домом
+        if (rng() < 0.5) place(extras[(rng() * 2) | 0], x - side * 5, z + 4, 3 + rng() * 2, rng() * 6);
+      }
+    }
+  }
+  // заборчики вдоль площади
+  for (let z = CITY_Z + 2; z < CORE_Z; z += 4) {
+    for (const side of [-1, 1]) place('town/fence.glb', side * (LANE_W / 2 + 4), z, 5, Math.PI / 2);
   }
 
-  // ядро обороны — водонапорная башня в центре за городом
+  // ядро обороны — высотка в центре площади за городом
   let core = null;
   try {
-    const t = await loadModel('industrial/water-tower.glb');
-    core = instance(t); core.scale.setScalar(7);
-    core.position.set(0, 0, CITY_Z + 40);
+    const t = await loadModel('town/core-tower.glb');
+    core = instance(t); core.scale.setScalar(8);
+    core.position.set(0, 0, CORE_Z);
     setShadow(core, quality);
     grp.add(core);
   } catch {}

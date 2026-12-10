@@ -46,14 +46,14 @@ export const WEAPONS = [
     desc: 'Лёгкий, мгновенный луч. Малый урон, зато почти не весит.',
   },
   {
-    id: 'plasma', name: 'Плазма', mass: 0.8, energy: 9,
-    kind: 'bolt', damage: 60, speed: 90, rof: 3.5, range: 140, color: 0x66ffcc,
-    desc: 'Средние сгустки плазмы. Универсальное оружие.',
+    id: 'plasma', name: 'Автопушка', mass: 0.8, energy: 5,
+    kind: 'bolt', damage: 42, speed: 120, rof: 7, range: 150, color: 0xffd23a,
+    desc: 'Скорострельная автопушка — бьёт очередями. Универсальное оружие.',
   },
   {
     id: 'rocket', name: 'Ракеты', mass: 1.8, energy: 7,
-    kind: 'rocket', damage: 160, splash: 7, speed: 70, rof: 1.1, range: 160, color: 0xff5a3a,
-    desc: 'Тяжёлые, с разлётом урона. Сильно утяжеляют дрон.',
+    kind: 'rocket', damage: 150, splash: 3.5, speed: 75, rof: 1.1, range: 160, color: 0xff5a3a,
+    desc: 'Тяжёлые, с небольшим разлётом. Сильно утяжеляют дрон.',
   },
   {
     id: 'emp', name: 'ЭМИ-заряд', mass: 1.0, energy: 14,
@@ -64,30 +64,36 @@ export const WEAPONS = [
 
 // ТИПЫ ВРАЖЕСКИХ МАШИН колонны. parts — игровые уязвимые узлы (вымышленные).
 // Узлы абстрактны: «антенна», «генератор щита», «ядро» — это игровые цели, не инструкция.
+// Враги — армия: пехота в военной форме + бронетехника.
 export const ENEMIES = {
-  scout:   { name: 'Разведчик',  model: 'cars/van.glb',   scale: 2.2, hp: 60,  speed: 9, color: 0xcc4444,
-             turret: 'light', reward: 10 },
-  machine: { name: 'Боевая машина', model: 'cars/suv.glb', scale: 2.4, hp: 130, speed: 6, color: 0xbb3333,
-             turret: 'heavy', reward: 20 },
-  hauler:  { name: 'Транспортёр', model: 'cars/truck.glb', scale: 2.6, hp: 220, speed: 4.5, color: 0x993333,
-             turret: 'heavy', reward: 35 },
-  scanner: { name: 'Сканер',     model: 'space/satelliteDish_large.glb', scale: 4, hp: 110, speed: 4, color: 0x44aacc,
-             weak: 'dish', reward: 40,
-             note: 'Пока жив — наводит на вас огонь всей колонны. Сбейте тарелку.' },
-  shield:  { name: 'Генератор щита', model: 'space/machine_generator.glb', scale: 4.5, hp: 160, speed: 3.5, color: 0x66ccff,
-             weak: 'core', aura: 22, reward: 50,
-             note: 'Прикрывает соседей щитом. Уничтожьте — щиты вокруг падают.' },
-  carrier: { name: 'Носитель', model: 'space/hangar_largeA.glb', scale: 5, hp: 420, speed: 2.4, color: 0x7a2a2a,
-             turret: 'heavy', boss: true, reward: 150,
+  soldier: { name: 'Пехота', infantry: true, model: 'people/character-a.glb', scale: 2.3, hp: 45, speed: 3.2,
+             color: 0x3f5233, reward: 8, note: 'Солдаты наступают пешим строем.' },
+  squad:   { name: 'Штурмовик', infantry: true, model: 'people/character-d.glb', scale: 2.4, hp: 70, speed: 3.6,
+             color: 0x4a5a2e, rifle: true, reward: 12 },
+  scout:   { name: 'Разведмашина',  model: 'cars/van.glb',   scale: 2.2, hp: 90,  speed: 8, color: 0x4b5a32,
+             turret: 'light', reward: 15 },
+  machine: { name: 'БМП', model: 'cars/suv.glb', scale: 2.5, hp: 200, speed: 5.5, color: 0x3f4a2a,
+             turret: 'heavy', reward: 25 },
+  hauler:  { name: 'Тягач', model: 'cars/truck.glb', scale: 2.7, hp: 320, speed: 4, color: 0x44502c,
+             turret: 'heavy', reward: 40 },
+  scanner: { name: 'РЛС-машина', model: 'space/satelliteDish_large.glb', scale: 4, hp: 150, speed: 3.6, color: 0x4a6a3a,
+             weak: 'dish', reward: 45,
+             note: 'Пока жива — наводит на вас огонь всей колонны. Сбейте антенну.' },
+  shield:  { name: 'Генератор щита', model: 'space/machine_generator.glb', scale: 4.5, hp: 220, speed: 3.2, color: 0x4a7a4a,
+             weak: 'core', aura: 22, reward: 55,
+             note: 'Прикрывает колонну щитом. Уничтожьте — щиты вокруг падают.' },
+  carrier: { name: 'Командный носитель', model: 'space/hangar_largeA.glb', scale: 5, hp: 540, speed: 2.2, color: 0x3a4424,
+             turret: 'heavy', boss: true, reward: 160,
              note: 'Тяжёлый командный носитель. Снимите турели и щиты, затем бейте ядро.' },
 };
 
 // УРОВНИ: от лёгкого патруля до полной колонны с носителем.
 export const LEVELS = [
-  { name: 'Патруль на окраине', wave: [['scout',4]], scanners: 0, intro: 'Разведчики прощупывают оборону. Не пропустите их к городу.' },
-  { name: 'Первая колонна',     wave: [['scout',4],['machine',3]], scanners: 0, intro: 'Пошла техника. У машин сверху турели — сбивайте их в первую очередь.' },
-  { name: 'Глаза колонны',      wave: [['scout',3],['machine',3],['scanner',1]], intro: 'С колонной идёт сканер. Пока он цел — по вам бьёт вся колонна.' },
-  { name: 'Под щитом',          wave: [['machine',4],['hauler',2],['shield',1]], intro: 'Генератор накрывает колонну щитом. Снимите его — и машины станут уязвимы.' },
-  { name: 'Штурм города',       wave: [['scout',4],['machine',4],['hauler',2],['scanner',1],['shield',1]], intro: 'Полноценный штурм. Город держится на сопротивлении — помогите с воздуха.' },
-  { name: 'Носитель',           wave: [['machine',3],['hauler',3],['scanner',1],['shield',1],['carrier',1]], intro: 'Подошёл командный носитель. Это финал обороны.' },
+  { name: 'Разведка боем', wave: [['soldier',6],['scout',2]], intro: 'Передовой отряд пехоты прощупывает оборону. Не пропустите солдат к городу.' },
+  { name: 'Пехотная рота', wave: [['soldier',8],['squad',4],['scout',2]], intro: 'Пошла пехота строем. Поддержите наземное сопротивление с воздуха.' },
+  { name: 'Броня пошла',   wave: [['soldier',6],['squad',4],['machine',3]], intro: 'За пехотой — БМП. У машин сверху турели: сбивайте их в первую очередь.' },
+  { name: 'Глаза армии',   wave: [['soldier',6],['squad',4],['machine',3],['scanner',1]], intro: 'С колонной идёт РЛС-машина. Пока антенна цела — по вам бьёт вся колонна.' },
+  { name: 'Под щитом',     wave: [['squad',6],['machine',4],['hauler',2],['shield',1]], intro: 'Генератор накрывает колонну щитом. Снимите его — и техника станет уязвима.' },
+  { name: 'Штурм города',  wave: [['soldier',8],['squad',6],['machine',4],['hauler',2],['scanner',1],['shield',1]], intro: 'Полноценный штурм армии. Город держится на сопротивлении.' },
+  { name: 'Командный носитель', wave: [['squad',6],['machine',3],['hauler',3],['scanner',1],['shield',1],['carrier',1]], intro: 'Подошёл командный носитель. Это финал обороны.' },
 ];

@@ -16,6 +16,7 @@ const files = {
 
 let ctx = null;
 const buffers = {};
+let noiseBuf = null;
 let master = 1, sfxVol = 1, engVol = 1;
 let eng = null; // узлы двигателя
 
@@ -35,6 +36,12 @@ export async function initAudio() {
       buffers[k] = await ctx.decodeAudioData(ab);
     } catch (e) { /* звук не критичен */ }
   }));
+  // буфер шума для выстрелов
+  const nlen = Math.floor(ctx.sampleRate * 0.3);
+  noiseBuf = ctx.createBuffer(1, nlen, ctx.sampleRate);
+  const nd = noiseBuf.getChannelData(0);
+  for (let i = 0; i < nlen; i++) nd[i] = Math.random() * 2 - 1;
+
   // синтез двигателя (плавный гул, зависит от газа)
   const osc1 = ctx.createOscillator(); osc1.type = 'sawtooth'; osc1.frequency.value = 70;
   const osc2 = ctx.createOscillator(); osc2.type = 'square'; osc2.frequency.value = 105;
@@ -54,6 +61,36 @@ export function play(name, vol = 1, rate = 1) {
   g.gain.value = vol * sfxVol * master;
   src.connect(g); g.connect(ctx.destination);
   src.start();
+}
+
+// Выстрел как из автомата: резкий щелчок (шум) + низкий толчок.
+export function playGun(vol = 1) {
+  if (!ctx || !noiseBuf) return;
+  const t = ctx.currentTime;
+  const amp = vol * sfxVol * master;
+  // тело: шум через ЛП с быстрым спадом
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf; src.playbackRate.value = 0.85 + Math.random() * 0.3;
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(3600, t);
+  lp.frequency.exponentialRampToValueAtTime(500, t + 0.09);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(amp, t + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.0006, t + 0.11);
+  src.connect(lp); lp.connect(g); g.connect(ctx.destination);
+  src.start(t); src.stop(t + 0.18);
+  // низкий «толчок» ствола
+  const o = ctx.createOscillator();
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(160, t);
+  o.frequency.exponentialRampToValueAtTime(55, t + 0.09);
+  const og = ctx.createGain();
+  og.gain.setValueAtTime(amp * 0.7, t);
+  og.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+  o.connect(og); og.connect(ctx.destination);
+  o.start(t); o.stop(t + 0.13);
 }
 
 // throttle 0..1, speed для питча

@@ -11,7 +11,7 @@ export class Drone {
   constructor(drone, weapon) {
     this.spec = drone;
     this.setWeapon(weapon);
-    this.pos = new THREE.Vector3(0, 6, 40);
+    this.pos = new THREE.Vector3(0, 9, 10);
     this.vel = new THREE.Vector3();
     this.quat = new THREE.Quaternion();
     this.rate = new THREE.Vector3();   // угловые скорости: x=тангаж, y=рысканье, z=крен
@@ -32,7 +32,7 @@ export class Drone {
   }
 
   reset() {
-    this.pos.set(0, 6, 40); this.vel.set(0, 0, 0);
+    this.pos.set(0, 9, 10); this.vel.set(0, 0, 0);
     this.quat.identity(); this.rate.set(0, 0, 0);
     this.batt = this.spec.battery; this.hp = this.spec.hp; this.dead = false;
   }

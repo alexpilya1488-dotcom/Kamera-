@@ -24,11 +24,15 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var
 .hint { color: var(--mut); font-size: 11px; text-align: center; margin-top: 14px; }
 .note { color: var(--acc2); font-size: 13px; min-height: 18px; margin: 10px 0; }
 
-button.big { width: 100%; padding: 14px; margin: 7px 0; border: none; border-radius: 12px;
-  background: var(--acc); color: #1a1000; font-size: 16px; font-weight: 700; cursor: pointer; }
-button.big.ghost { background: transparent; color: var(--txt);
-  border: 1px solid #39456b; }
-button.big:active { transform: scale(0.98); }
+/* кнопки из набора Kenney (9-slice через border-image) */
+button.big { width: 100%; margin: 7px 0; min-height: 62px; padding: 0 16px;
+  border: 0; background: none; color: #5a3d00; font-size: 17px; font-weight: 800; cursor: pointer;
+  text-shadow: 0 1px 0 #ffffff88;
+  border-image: url(../assets/ui/btn_primary.png) 26 fill / 22px / 0 stretch; }
+button.big:active { border-image-source: url(../assets/ui/btn_primary_press.png); transform: translateY(1px); }
+button.big.ghost { color: #33405e; text-shadow: 0 1px 0 #ffffff66;
+  border-image: url(../assets/ui/btn_ghost.png) 26 fill / 22px / 0 stretch; }
+button.big.ghost:active { transform: translateY(1px); filter: brightness(1.2); }
 
 /* выбор карточками */
 .picker { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -72,7 +76,9 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--acc); }
 #hud-stat span { display: block; font-size: 12px; color: var(--mut); }
 #g-score { font-size: 20px; font-weight: 800; color: var(--acc); }
 #crosshair { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
-  font-size: 30px; color: #ffffffcc; text-shadow: 0 0 6px #000; }
+  width: 46px; height: 46px; font-size: 0;
+  background: url(../assets/ui/ic_crosshair.png) center/contain no-repeat; opacity: 0.85;
+  filter: drop-shadow(0 0 3px #000); }
 #hud-warn { position: fixed; top: 20%; left: 50%; transform: translateX(-50%); text-align: center;
   color: var(--danger); font-weight: 800; font-size: 15px; text-shadow: 0 0 8px #000; line-height: 1.5; }
 #hud-bottom { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 8px);
@@ -84,19 +90,21 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--acc); }
 #dmg-flash { position: fixed; inset: 0; background: radial-gradient(circle, #ff000000 50%, #ff0000 140%);
   opacity: 0; transition: opacity .1s; pointer-events: none; }
 #pause-btn { position: fixed; top: calc(env(safe-area-inset-top) + 8px); right: 14px; pointer-events: auto;
-  width: 40px; height: 40px; border-radius: 10px; background: #000a; color: #fff; border: 1px solid #fff3;
-  font-weight: 800; letter-spacing: 2px; }
+  width: 46px; height: 46px; border: 0; background: url(../assets/ui/ic_pause.png) center/contain no-repeat;
+  filter: drop-shadow(0 2px 3px #000a); font-size: 0; }
+#pause-btn:active { transform: scale(0.92); }
 
 /* ---------- Органы управления ---------- */
 #hud-controls { position: fixed; inset: 0; z-index: 15; }
-.stick { position: fixed; width: 150px; height: 150px; margin: -75px 0 0 -75px;
-  border: 2px solid #ffffff2e; border-radius: 50%; background: #ffffff10; display: none; }
-.stick .knob { position: absolute; top: 50%; left: 50%; width: 62px; height: 62px; border-radius: 50%;
-  background: #ffffff33; border: 2px solid #ffffff55; transform: translate(-50%,-50%); }
-#fire-btn { position: fixed; width: 92px; height: 92px; margin: -46px 0 0 -46px; border-radius: 50%;
-  background: #ff4d3e55; border: 3px solid var(--danger); color: #fff; font-weight: 800;
-  display: flex; align-items: center; justify-content: center; font-size: 15px; }
-#fire-btn:active { background: #ff4d3eaa; }
+.stick { position: fixed; width: 150px; height: 150px; margin: -75px 0 0 -75px; display: none;
+  background: url(../assets/ui/joy_pad.png) center/contain no-repeat; opacity: 0.92; }
+.stick .knob { position: absolute; top: 50%; left: 50%; width: 76px; height: 76px;
+  background: url(../assets/ui/joy_nub.png) center/contain no-repeat; transform: translate(-50%,-50%); }
+#fire-btn { position: fixed; width: 104px; height: 104px; margin: -52px 0 0 -52px; border: 0; color: transparent;
+  background: url(../assets/ui/ic_fire.png) center/42px no-repeat, url(../assets/ui/fire.png) center/contain no-repeat;
+  filter: drop-shadow(0 3px 5px #0007); }
+#fire-btn:active { background: url(../assets/ui/ic_fire.png) center/42px no-repeat, url(../assets/ui/fire_press.png) center/contain no-repeat;
+  transform: translateY(2px); }
 
 /* ---------- Баннер ---------- */
 #banner { position: fixed; inset: 0; z-index: 25; display: flex; flex-direction: column;

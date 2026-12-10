@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DRONES, CAMERAS, WEAPONS, ENEMIES, LEVELS, G } from './data.js';
 import { Drone } from './physics.js';
 import { loadModel, instance, buildDrone } from './assets.js';
-import { makeScene, buildCity, CITY_Z, SPAWN_Z, LANE_W, mulberry } from './world.js';
+import { makeScene, buildCity, buildGrass, CITY_Z, SPAWN_Z, LANE_W, mulberry } from './world.js';
 import * as Audio from './audio.js';
 
 const FWD = new THREE.Vector3(0, 0, -1);
@@ -30,6 +30,7 @@ export class Game {
 
     this.cityInfo = await buildCity(scene, this.s.graphics);
     this.corePos = this.cityInfo.corePos;
+    buildGrass(scene, this.s.graphics);
 
     // дрон
     const dspec = DRONES.find(d => d.id === this.s.drone) || DRONES[1];

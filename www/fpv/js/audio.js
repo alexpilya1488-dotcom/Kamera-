@@ -93,6 +93,46 @@ export function playGun(vol = 1) {
   o.start(t); o.stop(t + 0.13);
 }
 
+// Взрыв: резкий треск + тело из отфильтрованного шума + низкий суб-бум.
+// power ~ размер взрыва (0.6 маленький … 1.4 большой).
+export function playBoom(power = 1, vol = 1) {
+  if (!ctx || !noiseBuf) return;
+  const t = ctx.currentTime;
+  const amp = vol * sfxVol * master;
+  const dur = 0.45 + power * 0.7;
+  // 1) тело взрыва: шум (зациклен) через ЛП с длинным спадом частоты и громкости
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf; src.loop = true;
+  src.playbackRate.value = 0.5 + Math.random() * 0.2;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(600 + 1800 * power, t);
+  lp.frequency.exponentialRampToValueAtTime(110, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(amp, t + 0.012);     // мгновенная атака
+  g.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+  src.connect(lp); lp.connect(g); g.connect(ctx.destination);
+  src.start(t); src.stop(t + dur + 0.05);
+  // 2) суб-бум: синус со свипом вниз — ударная волна
+  const o = ctx.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(150 * Math.sqrt(power), t);
+  o.frequency.exponentialRampToValueAtTime(30, t + dur * 0.8);
+  const og = ctx.createGain();
+  og.gain.setValueAtTime(amp * 1.1, t);
+  og.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.9);
+  o.connect(og); og.connect(ctx.destination);
+  o.start(t); o.stop(t + dur);
+  // 3) треск детонации: короткий ВЧ-шум в самом начале
+  const cr = ctx.createBufferSource();
+  cr.buffer = noiseBuf; cr.playbackRate.value = 1.3 + Math.random() * 0.3;
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1400;
+  const cg = ctx.createGain();
+  cg.gain.setValueAtTime(amp * 0.85, t);
+  cg.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+  cr.connect(hp); hp.connect(cg); cg.connect(ctx.destination);
+  cr.start(t); cr.stop(t + 0.16);
+}
+
 // throttle 0..1, speed для питча
 export function updateEngine(throttle, speed) {
   if (!eng) return;

@@ -177,10 +177,12 @@ const UI = {
     const alive = g.enemies.filter(e => !e.dead && !e.breached).length;
     $('#g-wave').textContent = `${LEVELS[g.levelIdx].name} · врагов: ${alive}`;
     $('#g-score').textContent = g.score;
-    $('#g-weapon').textContent = g.wspec.name;
+    $('#g-weapon').textContent = g.wspec.kind === 'kamikaze'
+      ? `${g.wspec.name} · заряды: ${g.strikes}` : g.wspec.name;
     $('#g-telemetry').textContent =
       `${g.drone.speed().toFixed(0)} м/с · высота ${g.drone.pos.y.toFixed(0)} · ${(g.drone.battPct() * 100).toFixed(0)}%`;
     let warn = '';
+    if (g.strikeReady) warn += '🎯 ЦЕЛЬ В РАДИУСЕ — ЖМИ ОГОНЬ ДЛЯ ПОДРЫВА<br>';
     if (g.scannerAlive) warn += 'СКАНЕР АКТИВЕН — по вам наводится колонна<br>';
     if (g.drone.battPct() < 0.15) warn += 'БАТАРЕЯ НА ИСХОДЕ<br>';
     if (g.cityHP < 35) warn += 'ГОРОД ПОД УГРОЗОЙ';

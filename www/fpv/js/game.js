@@ -68,6 +68,8 @@ export class Game {
     this.droneMesh.position.copy(this.drone.pos);
     this.cityHP = 100;
     this.score = 0;
+    this.strikes = this.wspec.kind === 'kamikaze' ? (this.wspec.charges || 5) : 0;
+    this.strikeCool = 1; this._noTgt = 0;
     this.spawnWave(lvl);
     this.buildResistance();
     this.state = 'play';
@@ -175,6 +177,30 @@ export class Game {
   handleWeapon(dt, inp) {
     const w = this.wspec;
     this.beam.visible = false;
+    if (w.kind === 'kamikaze') {
+      this.strikeCool = (this.strikeCool || 0) - dt;
+      this.strikeReady = false;
+      if (this.drone.dead || this.strikeCool > 0) return;
+      // авто-детонация при касании техники/строя
+      for (const e of this.enemies) {
+        if (e.dead) continue;
+        if (this.drone.pos.distanceTo(e.coreWorld()) < e.radius + 1.4) { this.expendDrone(true); return; }
+      }
+      // ручной подрыв — только если колонна в радиусе поражения
+      {
+        const inRange = this.enemies.some(e => !e.dead && this.drone.pos.distanceTo(e.coreWorld()) < w.splash + 3);
+        this.strikeReady = inRange;
+      }
+      if (inp.fire) {
+        const inRange = this.enemies.some(e => !e.dead && this.drone.pos.distanceTo(e.coreWorld()) < w.splash + 3);
+        if (inRange) this.expendDrone(true);
+        else {
+          this._noTgt = (this._noTgt || 0) - dt;
+          if (this._noTgt <= 0) { this.ui.toast('Нет цели в радиусе — пикируй ближе'); this._noTgt = 1.2; }
+        }
+      }
+      return;
+    }
     if (w.kind === 'beam') {
       if (inp.fire && this.drone.batt > 0) {
         this.drone.batt = Math.max(0, this.drone.batt - w.energy * dt);
@@ -301,14 +327,13 @@ export class Game {
     if (e.mixer) { e.mixer.stopAllAction(); e.mixer = null; }
     if (e.spec.infantry) {
       // пехота не взрывается — короткий удар и падение
-      this.boom(e.coreWorld(), 0.5);
+      this.boom(e.coreWorld(), 0.4, false);
       Audio.play('hitHard', 0.4, 1);
       if (e.mesh) e.mesh.rotation.z = Math.PI / 2;        // упал
       const m = e.mesh;
       setTimeout(() => { if (m) this.scene.remove(m); }, 600);
     } else {
       this.boom(e.coreWorld(), e.spec.boss ? 3 : e.spec.weak === 'dish' ? 1.6 : 1.2);
-      Audio.play(e.spec.boss ? 'boomBig' : 'boom', e.spec.boss ? 1 : 0.7, 1);
       this.scene.remove(e.mesh);
     }
     this.score += e.spec.reward;
@@ -316,24 +341,104 @@ export class Game {
     if (e.type === 'shield') this.ui.toast('Генератор щита уничтожен — щиты сняты');
   }
 
-  boom(pos, size) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(size, 10, 10),
-      new THREE.MeshBasicMaterial({ color: 0xffb13a, transparent: true, opacity: 0.9 }));
-    m.position.copy(pos); this.scene.add(m);
-    this.fx.push({ mesh: m, t: 0, size });
+  _fx(mesh, kind, dur, vel) {
+    mesh.renderOrder = 5;
+    this.scene.add(mesh);
+    this.fx.push({ mesh, kind, t: 0, dur, vel: vel || null });
+  }
+
+  // Взрыв: вспышка + огненное ядро + ударное кольцо + дым + искры/осколки.
+  boom(pos, size, sound = true) {
+    const low = this.s.graphics === 'low';
+    const big = size >= 1.6;
+    // звук
+    if (sound) Audio.playBoom(Math.min(1.5, 0.5 + size * 0.45), big ? 1 : 0.8);
+    // вспышка (яркая, очень короткая)
+    const flash = new THREE.Mesh(new THREE.SphereGeometry(size * 1.4, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+    flash.position.copy(pos); this._fx(flash, 'flash', 0.12);
+    // огненное ядро
+    const fire = new THREE.Mesh(new THREE.SphereGeometry(size, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false }));
+    fire.position.copy(pos); this._fx(fire, 'fire', 0.34);
+    // ударное кольцо по земле/в воздухе
+    const ring = new THREE.Mesh(new THREE.RingGeometry(size * 0.5, size * 0.75, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }));
+    ring.position.copy(pos); ring.rotation.x = -Math.PI / 2; this._fx(ring, 'ring', 0.5);
+    // дым
+    const smoke = new THREE.Mesh(new THREE.SphereGeometry(size * 0.9, 10, 10),
+      new THREE.MeshBasicMaterial({ color: 0x3a3330, transparent: true, opacity: 0.55, depthWrite: false }));
+    smoke.position.copy(pos); this._fx(smoke, 'smoke', big ? 1.1 : 0.8);
+    // искры/осколки
+    if (!low) {
+      const n = Math.min(18, Math.round(size * 7));
+      for (let i = 0; i < n; i++) {
+        const spark = new THREE.Mesh(new THREE.SphereGeometry(0.07 + Math.random() * 0.08, 5, 5),
+          new THREE.MeshBasicMaterial({ color: Math.random() < 0.5 ? 0xffd040 : 0xff6020, transparent: true, opacity: 1, depthWrite: false }));
+        spark.position.copy(pos);
+        const dir = new THREE.Vector3((Math.random() - 0.5), Math.random() * 0.9 + 0.1, (Math.random() - 0.5)).normalize();
+        this._fx(spark, 'spark', 0.4 + Math.random() * 0.4, dir.multiplyScalar(size * (5 + Math.random() * 7)));
+      }
+    }
   }
 
   updateFx(dt) {
     for (let i = this.fx.length - 1; i >= 0; i--) {
       const f = this.fx[i]; f.t += dt;
-      const k = f.t / 0.35;
-      f.mesh.scale.setScalar(1 + k * 2.2);
-      f.mesh.material.opacity = Math.max(0, 0.9 * (1 - k));
+      const k = f.t / f.dur;
+      const mat = f.mesh.material;
+      if (f.kind === 'flash') {
+        f.mesh.scale.setScalar(1 + k * 0.6); mat.opacity = 0.95 * (1 - k);
+      } else if (f.kind === 'fire') {
+        f.mesh.scale.setScalar(1 + k * 1.8); mat.opacity = 1 - k;
+      } else if (f.kind === 'ring') {
+        f.mesh.scale.setScalar(1 + k * 6); mat.opacity = 0.8 * (1 - k);
+      } else if (f.kind === 'smoke') {
+        f.mesh.scale.setScalar(1 + k * 1.6);
+        f.mesh.position.y += dt * 1.6; mat.opacity = 0.55 * (1 - k);
+      } else if (f.kind === 'spark') {
+        f.vel.y -= 22 * dt;
+        f.mesh.position.addScaledVector(f.vel, dt);
+        if (f.mesh.position.y < 0.2) { f.mesh.position.y = 0.2; f.vel.multiplyScalar(0); }
+        mat.opacity = 1 - k;
+      }
       if (k >= 1) { this.scene.remove(f.mesh); this.fx.splice(i, 1); }
     }
   }
 
+  // Ударный ФПВ израсходован: detonate=true — подрыв по цели; false — дрон сбит.
+  expendDrone(detonate) {
+    if (this.state !== 'play') return;
+    const p = this.drone.pos.clone();
+    if (detonate) {
+      this.boom(p, 3.4);
+      this.splash(p, this.wspec.splash, this.wspec.damage, 'rocket');
+    } else {
+      this.boom(p, 2.2);
+      this.splash(p, this.wspec.splash * 0.5, this.wspec.damage * 0.35, 'rocket');
+    }
+    this.ui.flashDamage();
+    this.strikes = Math.max(0, this.strikes - 1);
+    // мог завершить волну этим подрывом
+    const aliveLeft = this.enemies.filter(e => !e.dead && !e.breached).length;
+    if (aliveLeft === 0 && this.cityHP > 0) { this.ui.hud(this); return this.end(true, ''); }
+    if (this.strikes > 0) {
+      this.drone.reset();
+      this.droneMesh.position.copy(this.drone.pos);
+      this.droneMesh.quaternion.copy(this.drone.quat);
+      this.strikeCool = 1.0;   // пауза перед новым подрывом
+      this.ui.toast(detonate ? `Детонация! Ударных дронов осталось: ${this.strikes}` : `Дрон потерян. Осталось: ${this.strikes}`);
+    } else {
+      this.drone.dead = true;
+      this.end(false, 'Ударные дроны закончились');
+    }
+  }
+
   checkEnd() {
+    // ударный дрон сбит, но заряды ещё есть — поднимаем новый вместо проигрыша
+    if (this.drone.dead && this.wspec.kind === 'kamikaze' && this.strikes > 0 && this.state === 'play') {
+      this.expendDrone(false); return;
+    }
     if (this.drone.dead) return this.end(false, 'Дрон уничтожен');
     if (this.cityHP <= 0) return this.end(false, 'Город прорван');
     const alive = this.enemies.filter(e => !e.dead && !e.breached).length;
@@ -432,8 +537,7 @@ class Enemy {
     if (this.pos.z > CITY_Z) {
       this.breached = true; this.dead = true;
       this.game.cityHP -= this.spec.boss ? 60 : this.spec.infantry ? 5 : this.spec.turret === 'heavy' ? 20 : 12;
-      this.game.boom(this.pos, this.spec.infantry ? 0.7 : 1.4);
-      Audio.play(this.spec.infantry ? 'boom' : 'boomBig', 0.5, 1);
+      this.game.boom(this.pos, this.spec.infantry ? 0.6 : 1.4, !this.spec.infantry);
       this.game.scene.remove(this.mesh);
       this.game.ui.flashDamage();
       return;

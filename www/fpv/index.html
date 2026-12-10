@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<title>Перехватчик — FPV оборона</title>
+<link rel="stylesheet" href="css/game.css">
+<script type="importmap">
+{ "imports": {
+  "three": "./lib/three.module.min.js",
+  "three/addons/": "./lib/addons/"
+} }
+</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- HUD во время боя -->
+<div id="hud" class="hidden">
+  <div id="dmg-flash"></div>
+  <div id="hud-top">
+    <div class="gauge"><span class="lbl">БАТАРЕЯ</span><div class="bar"><i id="g-batt"></i></div></div>
+    <div class="gauge"><span class="lbl">ДРОН</span><div class="bar"><i id="g-hp"></i></div></div>
+    <div class="gauge"><span class="lbl">ГОРОД</span><div class="bar city"><i id="g-city"></i></div></div>
+    <div id="hud-stat"><span id="g-wave"></span><span id="g-score">0</span></div>
+  </div>
+  <div id="crosshair">+</div>
+  <div id="hud-warn"></div>
+  <div id="hud-bottom">
+    <span id="g-weapon"></span>
+    <span id="g-telemetry"></span>
+  </div>
+  <div id="toast"></div>
+  <button id="pause-btn" aria-label="пауза">II</button>
+</div>
+
+<!-- Экранные органы управления -->
+<div id="hud-controls" class="hidden">
+  <div id="stick-left" class="stick"><i class="knob"></i></div>
+  <div id="stick-right" class="stick"><i class="knob"></i></div>
+  <div id="fire-btn">ОГОНЬ</div>
+</div>
+
+<!-- Баннер уровня -->
+<div id="banner" class="hidden"><h2></h2><p></p></div>
+
+<!-- МЕНЮ -->
+<div id="screen-menu" class="screen">
+  <div class="menu-card">
+    <h1>ПЕРЕХВАТЧИК</h1>
+    <p class="sub">FPV-оборона города. Колонна рвётся к ядру — останови её с воздуха.</p>
+    <button class="big" data-go="levels">Играть</button>
+    <button class="big ghost" data-go="hangar">Ангар</button>
+    <button class="big ghost" data-go="settings">Настройки</button>
+    <p class="hint">Модели и звуки — Kenney (CC0). Игра вымышленная.</p>
+  </div>
+</div>
+
+<!-- ВЫБОР УРОВНЯ -->
+<div id="screen-levels" class="screen hidden">
+  <div class="menu-card wide">
+    <h2>Операции</h2>
+    <div id="level-list"></div>
+    <button class="big ghost" data-go="menu">Назад</button>
+  </div>
+</div>
+
+<!-- АНГАР -->
+<div id="screen-hangar" class="screen hidden">
+  <div class="menu-card wide">
+    <h2>Ангар</h2>
+    <h3>Дрон</h3><div id="pick-drone" class="picker"></div>
+    <h3>Камера</h3><div id="pick-camera" class="picker"></div>
+    <h3>Оружие</h3><div id="pick-weapon" class="picker"></div>
+    <div id="loadout-note" class="note"></div>
+    <button class="big ghost" data-go="menu">Готово</button>
+  </div>
+</div>
+
+<!-- НАСТРОЙКИ -->
+<div id="screen-settings" class="screen hidden">
+  <div class="menu-card wide">
+    <h2>Настройки</h2>
+    <h3>Графика</h3>
+    <div class="row" id="set-graphics"></div>
+    <label class="chk"><input type="checkbox" id="set-shadows"> Тени</label>
+
+    <h3>Звук</h3>
+    <label class="slider">Общий <input type="range" id="set-master" min="0" max="1" step="0.05"></label>
+    <label class="slider">Эффекты <input type="range" id="set-sfx" min="0" max="1" step="0.05"></label>
+    <label class="slider">Двигатель <input type="range" id="set-engine" min="0" max="1" step="0.05"></label>
+
+    <h3>Управление</h3>
+    <div class="row" id="set-mode"></div>
+    <label class="slider">Чувствительность <input type="range" id="set-sens" min="0.4" max="1.8" step="0.05"></label>
+    <label class="chk"><input type="checkbox" id="set-invert"> Инверсия тангажа</label>
+    <button class="big ghost" id="btn-layout">Расположение кнопок</button>
+
+    <button class="big ghost" data-go="menu">Назад</button>
+  </div>
+</div>
+
+<!-- РЕДАКТОР РАСКЛАДКИ -->
+<div id="screen-layout" class="screen hidden">
+  <div id="layout-hint">Перетащите стики и кнопку огня. Ползунок — размер.</div>
+  <div id="lay-left" class="lay-item">Левый<br>стик</div>
+  <div id="lay-right" class="lay-item">Правый<br>стик</div>
+  <div id="lay-fire" class="lay-item fire">ОГОНЬ</div>
+  <div id="layout-bar">
+    <label class="slider">Размер <input type="range" id="set-size" min="0.7" max="1.5" step="0.05"></label>
+    <button class="big" id="btn-layout-done">Сохранить</button>
+  </div>
+</div>
+
+<!-- РЕЗУЛЬТАТ -->
+<div id="screen-result" class="screen hidden">
+  <div class="menu-card">
+    <h2 id="res-title"></h2>
+    <p id="res-text"></p>
+    <div id="res-stats"></div>
+    <button class="big" id="res-next">Далее</button>
+    <button class="big ghost" id="res-retry">Заново</button>
+    <button class="big ghost" data-go="menu">В меню</button>
+  </div>
+</div>
+
+<!-- ПАУЗА -->
+<div id="screen-pause" class="screen hidden">
+  <div class="menu-card">
+    <h2>Пауза</h2>
+    <button class="big" id="btn-resume">Продолжить</button>
+    <button class="big ghost" data-go="menu">Выйти в меню</button>
+  </div>
+</div>
+
+<div id="loader"><div class="spin"></div><p id="loader-txt">Загрузка…</p></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

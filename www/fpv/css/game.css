@@ -22,6 +22,11 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var
   margin: 16px 0 8px; }
 .sub { color: var(--mut); text-align: center; margin-bottom: 18px; font-size: 14px; }
 .hint { color: var(--mut); font-size: 11px; text-align: center; margin-top: 14px; }
+.store { margin-top: 14px; text-align: center; }
+.store .dl { display: inline-block; text-decoration: none; background: #1f6d34; color: #eafff0;
+  border: 1px solid #39b562; border-radius: 10px; padding: 11px 16px; font-weight: 700; font-size: 14px; }
+.store .dl:active { filter: brightness(1.15); }
+.store .hint { margin-top: 8px; }
 .note { color: var(--acc2); font-size: 13px; min-height: 18px; margin: 10px 0; }
 
 /* кнопки из набора Kenney (9-slice через border-image) */

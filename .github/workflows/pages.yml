@@ -1,0 +1,44 @@
+name: Игра на GitHub Pages
+
+on:
+  push:
+    branches: ['claude/go-nl8vn9']
+    paths: ['www/fpv/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# один деплой за раз
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Собрать сайт игры (только папка www/fpv)
+        run: |
+          mkdir -p _site
+          cp -r www/fpv/. _site/
+          # чтобы Pages не прогонял Jekyll
+          touch _site/.nojekyll
+
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
